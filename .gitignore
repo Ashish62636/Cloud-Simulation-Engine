@@ -2,3 +2,5 @@
 AGENTS.md
 cloud-simulation-engine-plan.md
 skills-lock.json
+target/
+.jqwik-database
