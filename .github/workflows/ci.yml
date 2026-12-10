@@ -1,0 +1,39 @@
+name: CI
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21 and Maven cache
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: maven
+
+      - name: Run Maven unit, determinism, and property tests
+        run: mvn -B test
+
+      - name: Run Phase 1 CLI smoke benchmark
+        run: |
+          java -Xms256m -Xmx1g -XX:+UseG1GC \
+            -cp "sim-bench/target/classes:sim-core/target/classes" \
+            com.cloudsim.bench.Phase1CliRunner 42 250000
