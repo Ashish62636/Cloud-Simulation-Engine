@@ -10,6 +10,9 @@ A deterministic, distributed discrete-event simulator for cloud workloads (**Hos
 
 ```text
 .
+├── .github/
+│   └── workflows/
+│       └── ci.yml           # GitHub Actions CI (JDK 21, mvn test, Phase 1 CLI smoke run)
 ├── pom.xml                  # Maven multi-module parent (Java 21, JUnit 5, AssertJ, jqwik)
 ├── docs/
 │   └── architecture.md      # System architecture, protocols, and determinism invariants
@@ -85,6 +88,15 @@ Rather than jumping straight into distributed code, the engine design went throu
 - `SimulationEngineTest` (4 tests): hand-computed fair-share & lazy-cancellation golden scenario, `BestFit`/`RoundRobin` + VM rejection, 100-run determinism with full-log SHA-256, and 1M+ event two-run determinism.
 - `SimulationPropertiesTest` (1 jqwik property test, 30 randomized tries): non-negative host resources and seed determinism across random seeds, host/VM/cloudlet counts, and latencies.
 
+### Stage 4 — CI, Branch Protection & Safe Testing Environments
+**What we set up:**
+- **GitHub Actions CI ([.github/workflows/ci.yml](.github/workflows/ci.yml)):** Configured on `ubuntu-latest` using `actions/checkout@v6` and `actions/setup-java@v5` (Node.js 24 native, Temurin JDK 21, Maven cache) to run `mvn -B test` and the 250k-cloudlet (1M+ event) `Phase1CliRunner` smoke check on every PR and push to `main`.
+- **Protected `main` branch (Option A ruleset):** Enabled `Restrict deletions`, `Block force pushes`, `Require a pull request before merging` (`Required approvals = 0` for solo development), and `Require status checks to pass` (`build-and-test`).
+- **Execution & safety split across phases:**
+  - **Phase 1 (Local JVM):** Safe on a local machine (1 thread, explicit `-Xmx1g`–`2g` cap, `captureFullEventLog = false` above `~1M` events).
+  - **Phase 2–3 (Containers & K8s):** Public-repo GitHub Actions runners (`4 vCPUs / 16 GB RAM`, unlimited minutes) for automated `docker compose` / `Kind` tests, paired with **Play with Kubernetes** for interactive multi-node K8s/KEDA/chaos verification (and `.wslconfig` memory/CPU caps if testing locally via Docker Desktop).
+  - **Phase 4 (10M/100M Benchmarks & Observability):** Dedicated Linux VM + remote Grafana Cloud dashboards to avoid saturating a local workstation.
+
 ---
 
 ## Quickstart (Phase 1)
@@ -94,6 +106,25 @@ Requires **JDK 21+** and **Maven 3.9+**.
 ```bash
 # Run all unit, golden-file, determinism, 1M-event, and jqwik property tests
 mvn test
+
+# Run the Phase 1 CLI smoke benchmark with a capped heap
+java -Xms256m -Xmx1g -XX:+UseG1GC \
+  -cp "sim-bench/target/classes:sim-core/target/classes" \
+  com.cloudsim.bench.Phase1CliRunner 42 250000
+```
+*(On Windows PowerShell, use `;` instead of `:` in `-cp`.)*
+
+---
+
+## Git & PR Workflow
+
+`main` is protected by a branch ruleset requiring a pull request and passing `build-and-test` CI checks:
+
+```bash
+git checkout -b <type>/<short-name>   # e.g. phase-2/grpc-barriers
+# make and commit changes
+git push -u origin <type>/<short-name>
+# open Pull Request on GitHub -> wait for build-and-test -> merge into main
 ```
 
 ---
