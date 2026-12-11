@@ -1,0 +1,47 @@
+# syntax=docker/dockerfile:1
+
+FROM maven:3.9.9-eclipse-temurin-21 AS builder
+WORKDIR /workspace
+
+COPY pom.xml ./
+COPY sim-proto/pom.xml sim-proto/
+COPY sim-core/pom.xml sim-core/
+COPY sim-worker/pom.xml sim-worker/
+COPY sim-coordinator/pom.xml sim-coordinator/
+COPY sim-bench/pom.xml sim-bench/
+
+COPY sim-proto/src sim-proto/src
+COPY sim-core/src sim-core/src
+COPY sim-worker/src sim-worker/src
+
+RUN mvn -B -pl sim-worker -am -Dmaven.test.skip=true package
+
+RUN JDEPS_MODULES=$(jdeps --ignore-missing-deps -q --recursive --multi-release 21 \
+        --print-module-deps \
+        --class-path "sim-worker/target/libs/*" \
+        sim-worker/target/sim-worker-*.jar 2>/dev/null || echo "java.base") && \
+    MODULES=$(printf "%s,java.logging,java.naming,jdk.unsupported\n" "${JDEPS_MODULES}" | tr ',' '\n' | grep -v '^$' | sort -u | paste -sd,) && \
+    jlink \
+      --add-modules "${MODULES}" \
+      --strip-debug \
+      --no-man-pages \
+      --no-header-files \
+      --compress=zip-6 \
+      --output /opt/jre
+
+FROM debian:bookworm-slim AS runtime
+WORKDIR /app
+
+RUN groupadd -r appgroup && useradd -r -g appgroup appuser
+
+COPY --from=builder --chown=appuser:appgroup /opt/jre /opt/jre
+COPY --from=builder --chown=appuser:appgroup /workspace/sim-worker/target/libs /app/libs
+COPY --from=builder --chown=appuser:appgroup /workspace/sim-worker/target/sim-worker-0.1.0-SNAPSHOT.jar /app/app.jar
+
+ENV PATH="/opt/jre/bin:${PATH}"
+ENV COORDINATOR_HOST=coordinator
+ENV COORDINATOR_PORT=9090
+
+USER appuser
+
+ENTRYPOINT ["java", "-XX:MaxRAMPercentage=75.0", "-cp", "/app/libs/*:/app/app.jar", "com.cloudsim.worker.WorkerMain"]

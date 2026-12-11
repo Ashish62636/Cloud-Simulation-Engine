@@ -37,3 +37,19 @@ jobs:
           java -Xms256m -Xmx1g -XX:+UseG1GC \
             -cp "sim-bench/target/classes:sim-core/target/classes" \
             com.cloudsim.bench.Phase1CliRunner 42 250000
+
+  docker-compose-smoke:
+    needs: build-and-test
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+
+      - name: Run 4-worker distributed simulation via Docker Compose
+        run: |
+          docker compose -f deploy/docker/docker-compose.yml up \
+            --build \
+            --abort-on-container-exit \
+            --exit-code-from coordinator

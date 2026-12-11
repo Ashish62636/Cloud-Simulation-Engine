@@ -1,0 +1,32 @@
+services:
+  coordinator:
+    build:
+      context: ../..
+      dockerfile: deploy/docker/Dockerfile.coordinator
+    ports:
+      - "9090:9090"
+    environment:
+      COORDINATOR_PORT: "9090"
+      RUN_WORKERS: "${RUN_WORKERS:-4}"
+      RUN_SEED: "${RUN_SEED:-42}"
+      RUN_HOST_COUNT: "${RUN_HOST_COUNT:-6}"
+      RUN_VM_COUNT: "${RUN_VM_COUNT:-12}"
+      RUN_CLOUDLET_COUNT: "${RUN_CLOUDLET_COUNT:-500}"
+      RUN_LATENCY_US: "${RUN_LATENCY_US:-10000}"
+      EXIT_AFTER_RUN: "true"
+    mem_limit: 512m
+    cpus: "1.0"
+
+  worker:
+    build:
+      context: ../..
+      dockerfile: deploy/docker/Dockerfile.worker
+    depends_on:
+      - coordinator
+    environment:
+      COORDINATOR_HOST: coordinator
+      COORDINATOR_PORT: "9090"
+    deploy:
+      replicas: 4
+    mem_limit: 256m
+    cpus: "0.5"
