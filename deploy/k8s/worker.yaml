@@ -1,0 +1,92 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: sim-worker
+  namespace: cloudsim
+  labels:
+    app: sim-worker
+spec:
+  replicas: 0
+  selector:
+    matchLabels:
+      app: sim-worker
+  template:
+    metadata:
+      labels:
+        app: sim-worker
+    spec:
+      serviceAccountName: sim-worker-sa
+      automountServiceAccountToken: true
+      terminationGracePeriodSeconds: 60
+      containers:
+        - name: worker
+          image: cloudsim-worker:ci
+          imagePullPolicy: IfNotPresent
+          ports:
+            - containerPort: 8081
+              name: http
+          env:
+            - name: COORDINATOR_HOST
+              value: "sim-coordinator"
+            - name: COORDINATOR_PORT
+              value: "9090"
+            - name: WORKER_HTTP_PORT
+              value: "8081"
+            - name: CHECKPOINT_DIR
+              value: "/checkpoints"
+            - name: HEARTBEAT_INTERVAL_MS
+              value: "2000"
+            - name: DRAIN_TIMEOUT_SECONDS
+              value: "50"
+            - name: POD_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.name
+            - name: POD_NAMESPACE
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.namespace
+          lifecycle:
+            preStop:
+              httpGet:
+                path: /drain
+                port: 8081
+          startupProbe:
+            httpGet:
+              path: /healthz
+              port: 8081
+            failureThreshold: 24
+            periodSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: 8081
+            periodSeconds: 15
+            failureThreshold: 3
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: 8081
+            periodSeconds: 5
+            failureThreshold: 2
+          resources:
+            requests:
+              cpu: "150m"
+              memory: "256Mi"
+            limits:
+              cpu: "500m"
+              memory: "512Mi"
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 10001
+            runAsGroup: 10001
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: checkpoints
+              mountPath: /checkpoints
+      volumes:
+        - name: checkpoints
+          persistentVolumeClaim:
+            claimName: cloudsim-checkpoints-pvc

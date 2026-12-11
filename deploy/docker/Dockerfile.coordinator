@@ -20,7 +20,7 @@ RUN JDEPS_MODULES=$(jdeps --ignore-missing-deps -q --recursive --multi-release 2
         --print-module-deps \
         --class-path "sim-coordinator/target/libs/*" \
         sim-coordinator/target/sim-coordinator-*.jar 2>/dev/null || echo "java.base") && \
-    MODULES=$(printf "%s,java.logging,java.naming,jdk.unsupported\n" "${JDEPS_MODULES}" | tr ',' '\n' | grep -v '^$' | sort -u | paste -sd,) && \
+    MODULES=$(printf "%s,java.logging,java.naming,jdk.unsupported,jdk.httpserver\n" "${JDEPS_MODULES}" | tr ',' '\n' | grep -v '^$' | sort -u | paste -sd,) && \
     jlink \
       --add-modules "${MODULES}" \
       --strip-debug \
@@ -32,7 +32,7 @@ RUN JDEPS_MODULES=$(jdeps --ignore-missing-deps -q --recursive --multi-release 2
 FROM debian:bookworm-slim AS runtime
 WORKDIR /app
 
-RUN groupadd -r appgroup && useradd -r -g appgroup appuser
+RUN groupadd -r -g 10001 appgroup && useradd -r -u 10001 -g appgroup appuser
 
 COPY --from=builder --chown=appuser:appgroup /opt/jre /opt/jre
 COPY --from=builder --chown=appuser:appgroup /workspace/sim-coordinator/target/libs /app/libs
@@ -40,8 +40,9 @@ COPY --from=builder --chown=appuser:appgroup /workspace/sim-coordinator/target/s
 
 ENV PATH="/opt/jre/bin:${PATH}"
 ENV COORDINATOR_PORT=9090
+ENV HTTP_PORT=8080
 
-USER appuser
-EXPOSE 9090
+USER 10001:10001
+EXPOSE 9090 8080
 
 ENTRYPOINT ["java", "-XX:MaxRAMPercentage=75.0", "-cp", "/app/libs/*:/app/app.jar", "com.cloudsim.coordinator.CoordinatorMain"]

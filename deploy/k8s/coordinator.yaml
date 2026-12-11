@@ -1,0 +1,109 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: sim-coordinator
+  namespace: cloudsim
+  labels:
+    app: sim-coordinator
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: sim-coordinator
+  template:
+    metadata:
+      labels:
+        app: sim-coordinator
+    spec:
+      serviceAccountName: sim-coordinator-sa
+      automountServiceAccountToken: false
+      initContainers:
+        - name: init-checkpoints-dir
+          image: busybox:1.36
+          command: ["sh", "-c", "mkdir -p /checkpoints && chown -R 10001:10001 /checkpoints"]
+          volumeMounts:
+            - name: checkpoints
+              mountPath: /checkpoints
+      containers:
+        - name: coordinator
+          image: cloudsim-coordinator:ci
+          imagePullPolicy: IfNotPresent
+          ports:
+            - containerPort: 9090
+              name: grpc
+            - containerPort: 8080
+              name: http
+          env:
+            - name: COORDINATOR_PORT
+              value: "9090"
+            - name: HTTP_PORT
+              value: "8080"
+            - name: REDIS_HOST
+              value: "redis"
+            - name: REDIS_PORT
+              value: "6379"
+            - name: CHECKPOINT_DIR
+              value: "/checkpoints"
+            - name: MAX_WORKER_REPLICAS
+              value: "8"
+            - name: HEARTBEAT_TIMEOUT_MS
+              value: "15000"
+            - name: RUN_WORKERS
+              value: "0"
+          startupProbe:
+            httpGet:
+              path: /healthz
+              port: 8080
+            failureThreshold: 24
+            periodSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: 8080
+            periodSeconds: 15
+            failureThreshold: 3
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: 8080
+            periodSeconds: 5
+            failureThreshold: 2
+          resources:
+            requests:
+              cpu: "150m"
+              memory: "256Mi"
+            limits:
+              cpu: "500m"
+              memory: "512Mi"
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 10001
+            runAsGroup: 10001
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: checkpoints
+              mountPath: /checkpoints
+      volumes:
+        - name: checkpoints
+          persistentVolumeClaim:
+            claimName: cloudsim-checkpoints-pvc
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: sim-coordinator
+  namespace: cloudsim
+spec:
+  selector:
+    app: sim-coordinator
+  ports:
+    - name: grpc
+      port: 9090
+      targetPort: 9090
+    - name: http
+      port: 8080
+      targetPort: 8080
