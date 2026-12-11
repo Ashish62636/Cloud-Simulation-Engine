@@ -14,13 +14,13 @@ COPY sim-proto/src sim-proto/src
 COPY sim-core/src sim-core/src
 COPY sim-worker/src sim-worker/src
 
-RUN mvn -B -pl sim-worker -am -DskipTests package
+RUN mvn -B -pl sim-worker -am -Dmaven.test.skip=true package
 
 RUN JDEPS_MODULES=$(jdeps --ignore-missing-deps -q --recursive --multi-release 21 \
         --print-module-deps \
         --class-path "sim-worker/target/libs/*" \
         sim-worker/target/sim-worker-*.jar 2>/dev/null || echo "java.base") && \
-    MODULES=$(printf "%s,java.logging,java.naming,jdk.unsupported\n" "${JDEPS_MODULES}" | tr ',' '\n' | sort -u | paste -sd,) && \
+    MODULES=$(printf "%s,java.logging,java.naming,jdk.unsupported\n" "${JDEPS_MODULES}" | tr ',' '\n' | grep -v '^$' | sort -u | paste -sd,) && \
     jlink \
       --add-modules "${MODULES}" \
       --strip-debug \
