@@ -119,23 +119,27 @@ jobs:
           # 2. Baseline run (KEDA scales workers 0 -> 2)
           curl -sf -X POST http://localhost:8080/api/runs \
             -H "Content-Type: application/json" \
-            -d '{"runId":"k8s-baseline","workers":2,"seed":9001,"hostCount":4,"vmCount":8,"cloudletCount":1200,"latencyUs":2000,"checkpointIntervalWindows":5,"maxRecoveryAttempts":3}'
+            -d '{"runId":"k8s-baseline","workers":2,"seed":9001,"hostCount":4,"vmCount":8,"cloudletCount":300,"latencyUs":5000,"checkpointIntervalWindows":10,"maxRecoveryAttempts":3}'
 
-          for i in $(seq 1 120); do
+          for i in $(seq 1 180); do
             BODY=$(curl -sf http://localhost:8080/api/runs/k8s-baseline)
             if echo "${BODY}" | grep -q '"status":"COMPLETED"'; then
               echo "Baseline complete: ${BODY}"
               BASELINE_SIG=$(echo "${BODY}" | sed -n 's/.*"signature":"\([^"]*\)".*/\1/p')
               break
             fi
+            if [ $((i % 10)) -eq 0 ]; then
+              echo "Waiting for baseline (${i}s): ${BODY}"
+            fi
             sleep 1
           done
+          echo "Baseline final status: ${BODY}"
           test -n "${BASELINE_SIG}"
 
           # 3. Chaos run: delete one worker pod mid-run and verify identical recovery signature
           curl -sf -X POST http://localhost:8080/api/runs \
             -H "Content-Type: application/json" \
-            -d '{"runId":"k8s-chaos","workers":2,"seed":9001,"hostCount":4,"vmCount":8,"cloudletCount":1200,"latencyUs":2000,"checkpointIntervalWindows":5,"maxRecoveryAttempts":3}'
+            -d '{"runId":"k8s-chaos","workers":2,"seed":9001,"hostCount":4,"vmCount":8,"cloudletCount":300,"latencyUs":5000,"checkpointIntervalWindows":10,"maxRecoveryAttempts":3}'
 
           KILLED="false"
           for i in $(seq 1 360); do

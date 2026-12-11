@@ -291,6 +291,8 @@ public final class CoordinatorGrpcService
             if (channel.activeSession == null && !idleWorkers.contains(channel)) {
                 idleWorkers.addLast(channel);
             }
+            LOG.info("Registered worker pod=" + channel.workerPodId
+                    + " idle=" + idleWorkers.size() + " connected=" + allConnectedWorkers.size());
             tryScheduleLocked();
         }
     }
@@ -408,6 +410,9 @@ public final class CoordinatorGrpcService
             w.activeSession = session;
         }
 
+        LOG.info("Launching run=" + req.runId() + " attempt=" + state.attemptId
+                + " workers=" + state.requiredWorkers()
+                + (restored != null ? " restoreWindow=" + restored.windowId() : ""));
         runExecutor.execute(() -> executeSessionLifecycle(state, session));
     }
 
@@ -420,6 +425,9 @@ public final class CoordinatorGrpcService
             completedRunsTotal.incrementAndGet();
             queueStore.updateStatus(
                     req.runId(), RunStatus.COMPLETED, state.recoveryAttempts, null, stats);
+            LOG.info("Completed run=" + req.runId() + " windows=" + session.totalWindowsExecuted()
+                    + " events=" + stats.totalEventsProcessed()
+                    + " recoveryAttempts=" + state.recoveryAttempts);
 
             synchronized (poolLock) {
                 activeRuns.remove(req.runId());

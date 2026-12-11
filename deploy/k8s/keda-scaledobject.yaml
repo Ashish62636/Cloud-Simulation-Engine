@@ -19,6 +19,7 @@ spec:
     - type: metrics-api
       metadata:
         targetValue: "1"
-        activationTargetValue: "0"
+        activationTargetValue: "0.5"
+        format: "json"
         url: "http://sim-coordinator.cloudsim.svc.cluster.local:8080/api/keda/demand"
         valueLocation: "demand"
