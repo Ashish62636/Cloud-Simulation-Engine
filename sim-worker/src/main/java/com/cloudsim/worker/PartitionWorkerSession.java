@@ -1,8 +1,10 @@
 package com.cloudsim.worker;
 
+import com.cloudsim.checkpoint.CheckpointStore;
 import com.cloudsim.core.RunConfig;
 import com.cloudsim.core.partition.PartitionExecutor;
 import com.cloudsim.core.partition.PartitionExecutor.WindowStepResult;
+import com.cloudsim.core.partition.PartitionSnapshot;
 import com.cloudsim.core.partition.RemoteEvent;
 import com.cloudsim.core.partition.ScenarioSpec;
 import com.cloudsim.core.scheduler.CloudletSchedulerType;
@@ -13,6 +15,8 @@ import com.cloudsim.proto.v1.CheckpointAck;
 import com.cloudsim.proto.v1.EventProto;
 import com.cloudsim.proto.v1.PartitionSummary;
 import com.cloudsim.proto.v1.ProtoCodec;
+import com.cloudsim.proto.v1.RestoreAck;
+import com.cloudsim.proto.v1.RestorePartition;
 import com.cloudsim.proto.v1.Shutdown;
 import com.cloudsim.proto.v1.WindowDone;
 import com.cloudsim.proto.v1.WindowStart;
@@ -24,21 +28,31 @@ import java.util.Objects;
 
 /**
  * Stateful protocol handler for one worker's active partition execution, chunk reassembly,
- * and idempotent duplicate-window handling.
+ * checkpointing, rollback restore, and idempotent duplicate-window handling.
  */
 public final class PartitionWorkerSession {
 
-    private String currentRunId;
-    private int currentPartitionId = -1;
-    private PartitionExecutor executor;
+    private final CheckpointStore checkpointStore;
+
+    private volatile String currentRunId;
+    private volatile int currentPartitionId = -1;
+    private volatile PartitionExecutor executor;
 
     private final List<RemoteEvent> pendingInbound = new ArrayList<>();
     private long bufferingWindowId = -1L;
     private long bufferingAttemptId = -1L;
 
-    private long lastCompletedWindowId = -1L;
+    private volatile long lastCompletedWindowId = -1L;
     private long lastCompletedAttemptId = -1L;
     private List<WindowDone> cachedLastWindowDone = List.of();
+
+    public PartitionWorkerSession() {
+        this(null);
+    }
+
+    public PartitionWorkerSession(CheckpointStore checkpointStore) {
+        this.checkpointStore = checkpointStore;
+    }
 
     public boolean isBusy() {
         return executor != null;
@@ -50,6 +64,10 @@ public final class PartitionWorkerSession {
 
     public int currentPartitionId() {
         return currentPartitionId;
+    }
+
+    public long lastCompletedWindowId() {
+        return lastCompletedWindowId;
     }
 
     public void onAssignPartition(AssignPartition msg) {
@@ -151,12 +169,95 @@ public final class PartitionWorkerSession {
     }
 
     public CheckpointAck onCheckpoint(Checkpoint msg) {
-        return CheckpointAck.newBuilder()
-                .setRunId(msg.getRunId())
-                .setPartitionId(currentPartitionId)
-                .setWindowId(msg.getWindowId())
-                .setSuccess(true)
-                .build();
+        PartitionExecutor exec = this.executor;
+        String runId = this.currentRunId;
+        int partitionId = this.currentPartitionId;
+        if (exec == null || !Objects.equals(runId, msg.getRunId())) {
+            return CheckpointAck.newBuilder()
+                    .setRunId(msg.getRunId())
+                    .setPartitionId(partitionId)
+                    .setWindowId(msg.getWindowId())
+                    .setSuccess(false)
+                    .setErrorMessage("No active executor for runId=" + msg.getRunId())
+                    .build();
+        }
+        try {
+            if (checkpointStore != null) {
+                PartitionSnapshot snapshot = exec.exportSnapshot(msg.getWindowId());
+                checkpointStore.saveWorkerSnapshot(runId, partitionId, msg.getWindowId(), snapshot);
+            }
+            return CheckpointAck.newBuilder()
+                    .setRunId(msg.getRunId())
+                    .setPartitionId(partitionId)
+                    .setWindowId(msg.getWindowId())
+                    .setSuccess(true)
+                    .build();
+        } catch (Exception ex) {
+            return CheckpointAck.newBuilder()
+                    .setRunId(msg.getRunId())
+                    .setPartitionId(partitionId)
+                    .setWindowId(msg.getWindowId())
+                    .setSuccess(false)
+                    .setErrorMessage(ex.getMessage() == null ? ex.getClass().getSimpleName() : ex.getMessage())
+                    .build();
+        }
+    }
+
+    public RestoreAck onRestorePartition(RestorePartition msg) {
+        PartitionExecutor exec = this.executor;
+        String runId = this.currentRunId;
+        int partitionId = this.currentPartitionId;
+        if (exec == null || !Objects.equals(runId, msg.getRunId()) || partitionId != msg.getPartitionId()) {
+            return RestoreAck.newBuilder()
+                    .setRunId(msg.getRunId())
+                    .setPartitionId(msg.getPartitionId())
+                    .setWindowId(msg.getWindowId())
+                    .setAttemptId(msg.getAttemptId())
+                    .setSuccess(false)
+                    .setErrorMessage("Partition not assigned for runId=" + msg.getRunId()
+                            + ", partition=" + msg.getPartitionId())
+                    .build();
+        }
+        if (checkpointStore == null) {
+            return RestoreAck.newBuilder()
+                    .setRunId(msg.getRunId())
+                    .setPartitionId(partitionId)
+                    .setWindowId(msg.getWindowId())
+                    .setAttemptId(msg.getAttemptId())
+                    .setSuccess(false)
+                    .setErrorMessage("CheckpointStore is not configured on worker")
+                    .build();
+        }
+        try {
+            PartitionSnapshot snapshot = checkpointStore.loadWorkerSnapshot(
+                    msg.getRunId(), msg.getPartitionId(), msg.getWindowId());
+            exec.restoreSnapshot(snapshot);
+            pendingInbound.clear();
+            bufferingWindowId = -1L;
+            bufferingAttemptId = -1L;
+            lastCompletedWindowId = msg.getWindowId();
+            lastCompletedAttemptId = -1L;
+            cachedLastWindowDone = List.of();
+            long nextLocal = exec.nextLocalEventTimeUs();
+            return RestoreAck.newBuilder()
+                    .setRunId(msg.getRunId())
+                    .setPartitionId(partitionId)
+                    .setWindowId(msg.getWindowId())
+                    .setAttemptId(msg.getAttemptId())
+                    .setHasNextLocalEvent(nextLocal != Long.MAX_VALUE)
+                    .setNextLocalEventTimeUs(nextLocal)
+                    .setSuccess(true)
+                    .build();
+        } catch (Exception ex) {
+            return RestoreAck.newBuilder()
+                    .setRunId(msg.getRunId())
+                    .setPartitionId(partitionId)
+                    .setWindowId(msg.getWindowId())
+                    .setAttemptId(msg.getAttemptId())
+                    .setSuccess(false)
+                    .setErrorMessage(ex.getMessage() == null ? ex.getClass().getSimpleName() : ex.getMessage())
+                    .build();
+        }
     }
 
     public PartitionSummary onShutdown(Shutdown msg) {
@@ -167,6 +268,7 @@ public final class PartitionWorkerSession {
         this.executor = null;
         this.currentRunId = null;
         this.currentPartitionId = -1;
+        this.lastCompletedWindowId = -1L;
         this.pendingInbound.clear();
         this.cachedLastWindowDone = List.of();
         return summary;

@@ -30,6 +30,10 @@
             <artifactId>grpc-netty-shaded</artifactId>
         </dependency>
         <dependency>
+            <groupId>redis.clients</groupId>
+            <artifactId>jedis</artifactId>
+        </dependency>
+        <dependency>
             <groupId>com.cloudsim</groupId>
             <artifactId>sim-worker</artifactId>
             <version>${project.version}</version>

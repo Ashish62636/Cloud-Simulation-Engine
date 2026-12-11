@@ -1,0 +1,37 @@
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: sim-coordinator-sa
+  namespace: cloudsim
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: sim-worker-sa
+  namespace: cloudsim
+automountServiceAccountToken: true
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: sim-worker-deletion-cost-role
+  namespace: cloudsim
+rules:
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["get", "patch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: sim-worker-deletion-cost-binding
+  namespace: cloudsim
+subjects:
+  - kind: ServiceAccount
+    name: sim-worker-sa
+    namespace: cloudsim
+roleRef:
+  kind: Role
+  apiGroup: rbac.authorization.k8s.io
+  name: sim-worker-deletion-cost-role

@@ -2,7 +2,7 @@
 
 A deterministic, distributed discrete-event simulator for cloud workloads (**Hosts**, **VMs**, and **Cloudlets**) written in **Java 21**, designed to run identically from single-node baselines (`N = 1`) up to distributed worker clusters (`N = 2, 4, 8`) on Kubernetes with Prometheus/Grafana observability.
 
-> **Current Status:** **Phase 1 (Core Engine)** and **Phase 2 (Distribution & Communication)** are implemented, merged into `main`, and verified (`34/34` Maven tests + 4-worker Docker Compose CI smoke run). Ready to begin **Phase 3 (Cloud Scale & Resilience)**. See [docs/architecture.md](docs/architecture.md) for the full technical specification.
+> **Current Status:** **Phase 1 (Core Engine)**, **Phase 2 (Distribution & Communication)**, and **Phase 3 (Cloud Scale & Resilience)** are implemented on `phase-3/k8s-resilience` and verified with `46/46` Maven unit, equivalence, snapshot, HTTP, and chaos-recovery tests plus Kubernetes/KEDA manifests for GitHub Actions `Kind` CI. Ready next for PR merge and **Phase 4 (Observability & 10M/100M Scale)**. See [docs/architecture.md](docs/architecture.md) for the full technical specification.
 
 ---
 
@@ -12,20 +12,29 @@ A deterministic, distributed discrete-event simulator for cloud workloads (**Hos
 .
 ├── .github/
 │   └── workflows/
-│       └── ci.yml           # GitHub Actions CI (JDK 21 tests, CLI smoke run, Docker Compose smoke)
+│       └── ci.yml           # GitHub Actions CI (JDK 21 tests, CLI smoke, Compose smoke, Kind + KEDA chaos smoke)
 ├── .dockerignore            # Docker build context exclusions
-├── pom.xml                  # Maven multi-module parent (Java 21, JUnit 5, AssertJ, jqwik, gRPC)
+├── pom.xml                  # Maven multi-module parent (Java 21, JUnit 5, AssertJ, jqwik, gRPC, Jedis)
 ├── deploy/
-│   └── docker/
-│       ├── Dockerfile.coordinator  # Multi-stage Maven + jlink minimal JRE image
-│       ├── Dockerfile.worker       # Multi-stage Maven + jlink minimal JRE image
-│       └── docker-compose.yml      # 1 coordinator + 4 worker replicas smoke topology
+│   ├── docker/
+│   │   ├── Dockerfile.coordinator  # Multi-stage Maven + jlink minimal JRE image (ports 9090, 8080)
+│   │   ├── Dockerfile.worker       # Multi-stage Maven + jlink minimal JRE image (port 8081)
+│   │   └── docker-compose.yml      # 1 coordinator + 4 worker replicas smoke topology
+│   └── k8s/
+│       ├── kind-config.yaml        # Kind cluster topology for automated CI verification
+│       ├── namespace.yaml          # cloudsim Kubernetes namespace
+│       ├── rbac.yaml               # Least-privilege ServiceAccounts + pod-deletion-cost patch Role
+│       ├── redis.yaml              # Persistent run queue & active-run lease backend
+│       ├── checkpoint-storage.yaml # ReadWriteMany PV/PVC mounted at /checkpoints
+│       ├── coordinator.yaml        # Long-lived coordinator Deployment + ClusterIP Service
+│       ├── worker.yaml             # KEDA-managed worker Deployment with /drain preStop & probes
+│       └── keda-scaledobject.yaml  # KEDA metrics-api ScaledObject tracking sim_workers_demand
 ├── docs/
 │   └── architecture.md      # System architecture, protocols, and determinism invariants
-├── sim-proto/               # cloudsim.engine.v1 .proto schemas, gRPC stubs, and ProtoCodec
-├── sim-core/                # Pure deterministic DES loop, partitioned executor, Broker LP, schedulers
-├── sim-worker/              # Pooled gRPC worker client, chunked window session, container entrypoint
-├── sim-coordinator/         # Long-lived gRPC server, gang-scheduler, barrier loop, event routing
+├── sim-proto/               # cloudsim.engine.v1 .proto schemas, CheckpointStore/Codec, ProtoCodec
+├── sim-core/                # Pure deterministic DES loop, partitioned executor, snapshots, schedulers
+├── sim-worker/              # Pooled gRPC worker client, snapshot/restore, HTTP probes & pod-deletion-cost
+├── sim-coordinator/         # Coordinator gRPC+HTTP server, RedisRunQueueStore, recovery loop, metrics
 └── sim-bench/               # Seeded workload CLI & scaling benchmark harness
 ```
 
@@ -116,6 +125,23 @@ Rather than jumping straight into distributed code, the engine design went throu
 - `sim-coordinator` (9 tests): `BarrierProtocolAndFaultTest` (3 fake-worker, duplicate/stale frame, missing-chunk timeout, and worker disconnect tests) and `DistributedEquivalenceTest` (6 end-to-end Netty gRPC equivalence tests for `N = 1, 2, 4, 8` and sequential multi-run worker pooling).
 - **CI `docker-compose-smoke`:** Verified building both `jlink` images and running a 4-worker distributed simulation end-to-end on GitHub Actions.
 
+### Stage 6 — Phase 3 Implementation: Atomic Checkpointing, Crash Recovery & Kind + KEDA CI
+**What changed during Phase 3 setup:**
+- Play with Kubernetes (`labs.play-with-k8s.com`) was deprecated on March 1, 2026, so **GitHub Actions + Kind (`helm/kind-action@v1.15.1`) + Helm KEDA** is the automated Kubernetes chaos testbed (requiring zero local Docker or Kind setup).
+- Added a lightweight coordinator HTTP API (`CoordinatorHttpServer`) exposing `/api/keda/demand`, `/metrics`, `/api/runs`, `/healthz`, and `/readyz` alongside gRPC so KEDA `metrics-api` scaling works directly in Phase 3 without waiting for a full Prometheus stack.
+
+**What was built:**
+- **Deterministic state snapshots & versioned checkpoint store (`sim-core`, `sim-proto`):** Added `PartitionSnapshot` / `exportSnapshot` / `restoreSnapshot` (capturing clock, event queue, Broker shadows, VMs, Cloudlets, `scheduleVersion`, and hash accumulators), `RestorePartition` / `RestoreAck` protobuf messages, `CheckpointCodec`, and atomic `FileCheckpointStore` (`worker-<p>-w<w>.ckpt`, post-routing `coord-buffers-w<w>.ckpt`, `global-marker-w<w>.json` committed last before pruning older windows).
+- **Resilient worker lifecycle (`sim-worker`):** Updated `PartitionWorkerSession` and `WorkerGrpcClient` for `Checkpoint`/`RestorePartition`, periodic `Heartbeat` frames, `"TERMINATE"` fast-close handling, `WorkerHttpEndpoint` (`/healthz`, `/readyz`, `/drain` preStop hook), `PodDeletionCostUpdater` (patching `controller.kubernetes.io/pod-deletion-cost`), and coordinator-reconnect loop in `WorkerMain`.
+- **Durable queue, recovery supervisor & KEDA demand (`sim-coordinator`):** Added `RunQueueStore` (`InMemoryRunQueueStore` + Jedis-backed `RedisRunQueueStore`), submit-time `1 <= N <= maxWorkerReplicas` guard, `sim_workers_demand` (`busy + pending + missingRecovery`), heartbeat timeout monitor, bounded `maxRecoveryAttempts` rollback in `BarrierRunSession`/`CoordinatorGrpcService`, incomplete-run recovery on coordinator restart, and `CoordinatorHttpServer`.
+- **Kubernetes, KEDA & CI manifests (`deploy/k8s/`, `deploy/docker/`, `.github/workflows/ci.yml`):** Updated `jlink` images with `jdk.httpserver`, `java.net.http`, and `jdk.crypto.ec` (`USER 10001:10001`), created K8s manifests (Namespace, least-privilege RBAC, Redis, ReadWriteMany checkpoint PV/PVC, coordinator, worker, KEDA `ScaledObject`), and added the `k8s-chaos-smoke` CI job (baseline run, oversized-run `400` check, and mid-run `kubectl delete pod` chaos recovery equivalence check).
+
+**Verified test results (`mvn -B test` — `46/46` tests passing):**
+- `sim-core` (26 tests): `CoreUnitsAndOrderingTest` (9), `PartitionExecutorEquivalenceTest` (9), `PartitionSnapshotTest` (3 across `N = 1, 2, 4`), `SimulationEngineTest` (4), `SimulationPropertiesTest` (1, 30 jqwik tries).
+- `sim-proto` (2 tests): `FileCheckpointStoreTest` (2 — binary round-trip, incomplete higher window ignored, old window pruning).
+- `sim-worker` (4 tests): `PartitionWorkerSessionTest` (4 — chunking, duplicate replay, checkpoint/restore round-trip, `/healthz` + `/readyz` + `/drain`).
+- `sim-coordinator` (14 tests): `BarrierProtocolAndFaultTest` (3), `DistributedEquivalenceTest` (6), `Phase3ChaosRecoveryTest` (5 — mid-run gRPC worker crash recovery matching baseline SHA-256 signature, submit-time `N > maxWorkerReplicas` rejection, heartbeat timeout recovery, HTTP `/api/keda/demand` + `/metrics` + `/api/runs`, and `maxRecoveryAttempts` exhaustion -> `FAILED`).
+
 ---
 
 ## Quickstart
@@ -156,5 +182,5 @@ git push -u origin <type>/<short-name>
 
 - [x] **Phase 1:** Deterministic single-node DES core engine, schedulers, workload generator, 1M-event & 100-run determinism tests
 - [x] **Phase 2:** `sim-proto` gRPC/Protobuf schemas, `sim-coordinator` barrier loop & routing, `sim-worker` partition execution, Docker multi-stage (`jlink`) images, `N = 1, 2, 4, 8` equivalence & fault tests, Docker Compose CI smoke run
-- [ ] **Phase 3:** Kubernetes manifests, Redis queue + KEDA `sim_workers_demand` scaling, atomic versioned checkpointing, pod-kill chaos recovery tests
+- [x] **Phase 3:** Kubernetes manifests, Redis queue + KEDA `sim_workers_demand` scaling, atomic versioned checkpointing, coordinator/worker crash recovery & `Kind` chaos CI job
 - [ ] **Phase 4:** Micrometer `/metrics`, Prometheus & Grafana JSON dashboards, `sim-bench` 1M/10M/100M scaling & Amdahl report, optional Control Plane REST/UI

@@ -10,6 +10,14 @@ public final class RoundRobinCloudletScheduler implements CloudletScheduler {
 
     private int nextIndex;
 
+    public int nextIndex() {
+        return nextIndex;
+    }
+
+    public void setNextIndex(int nextIndex) {
+        this.nextIndex = nextIndex;
+    }
+
     @Override
     public Optional<VmView> selectVm(int requiredPes, List<VmView> runningVms) {
         int size = runningVms.size();

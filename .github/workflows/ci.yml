@@ -53,3 +53,124 @@ jobs:
             --build \
             --abort-on-container-exit \
             --exit-code-from coordinator
+
+  k8s-chaos-smoke:
+    needs: build-and-test
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+
+      - name: Build coordinator and worker container images
+        run: |
+          docker build -f deploy/docker/Dockerfile.coordinator -t cloudsim-coordinator:ci .
+          docker build -f deploy/docker/Dockerfile.worker -t cloudsim-worker:ci .
+
+      - name: Create Kind Kubernetes cluster
+        uses: helm/kind-action@v1.15.1
+        with:
+          cluster_name: kind
+          config: deploy/k8s/kind-config.yaml
+
+      - name: Load container images into Kind
+        run: |
+          kind load docker-image cloudsim-coordinator:ci --name kind
+          kind load docker-image cloudsim-worker:ci --name kind
+
+      - name: Install KEDA via Helm
+        run: |
+          helm repo add kedacore https://kedacore.github.io/charts
+          helm repo update
+          helm install keda kedacore/keda --namespace keda --create-namespace --wait --timeout 5m
+
+      - name: Deploy Redis, storage, coordinator, worker, and KEDA ScaledObject
+        run: |
+          kubectl apply -f deploy/k8s/namespace.yaml
+          kubectl apply -f deploy/k8s/rbac.yaml
+          kubectl apply -f deploy/k8s/checkpoint-storage.yaml
+          kubectl apply -f deploy/k8s/redis.yaml
+          kubectl -n cloudsim rollout status deployment/redis --timeout=120s
+          kubectl apply -f deploy/k8s/coordinator.yaml
+          kubectl -n cloudsim rollout status deployment/sim-coordinator --timeout=180s
+          kubectl apply -f deploy/k8s/worker.yaml
+          kubectl apply -f deploy/k8s/keda-scaledobject.yaml
+
+      - name: Run KEDA autoscale baseline, submit validation, and mid-run pod-kill chaos test
+        run: |
+          kubectl -n cloudsim port-forward svc/sim-coordinator 8080:8080 >/tmp/pf.log 2>&1 &
+          PF_PID=$!
+          trap "kill ${PF_PID} || true" EXIT
+
+          for i in $(seq 1 30); do
+            if curl -sf http://localhost:8080/readyz >/dev/null; then break; fi
+            sleep 1
+          done
+
+          # 1. Submit-time oversized run must return HTTP 400 without blocking queue
+          STATUS_CODE=$(curl -s -o /tmp/reject.json -w "%{http_code}" \
+            -X POST http://localhost:8080/api/runs \
+            -H "Content-Type: application/json" \
+            -d '{"runId":"k8s-reject","workers":99}')
+          echo "Oversized submit HTTP=${STATUS_CODE} body=$(cat /tmp/reject.json)"
+          test "${STATUS_CODE}" -eq 400
+
+          # 2. Baseline run (KEDA scales workers 0 -> 2)
+          curl -sf -X POST http://localhost:8080/api/runs \
+            -H "Content-Type: application/json" \
+            -d '{"runId":"k8s-baseline","workers":2,"seed":9001,"hostCount":4,"vmCount":8,"cloudletCount":300,"latencyUs":5000,"checkpointIntervalWindows":10,"maxRecoveryAttempts":3}'
+
+          for i in $(seq 1 180); do
+            BODY=$(curl -sf http://localhost:8080/api/runs/k8s-baseline)
+            if echo "${BODY}" | grep -q '"status":"COMPLETED"'; then
+              echo "Baseline complete: ${BODY}"
+              BASELINE_SIG=$(echo "${BODY}" | sed -n 's/.*"signature":"\([^"]*\)".*/\1/p')
+              break
+            fi
+            if [ $((i % 10)) -eq 0 ]; then
+              echo "Waiting for baseline (${i}s): ${BODY}"
+            fi
+            sleep 1
+          done
+          echo "Baseline final status: ${BODY}"
+          test -n "${BASELINE_SIG}"
+
+          # 3. Chaos run: delete one worker pod mid-run and verify identical recovery signature
+          curl -sf -X POST http://localhost:8080/api/runs \
+            -H "Content-Type: application/json" \
+            -d '{"runId":"k8s-chaos","workers":2,"seed":9001,"hostCount":4,"vmCount":8,"cloudletCount":300,"latencyUs":5000,"checkpointIntervalWindows":10,"maxRecoveryAttempts":3}'
+
+          KILLED="false"
+          for i in $(seq 1 360); do
+            BODY=$(curl -sf http://localhost:8080/api/runs/k8s-chaos)
+            if [ "${KILLED}" = "false" ] && echo "${BODY}" | grep -q '"status":"RUNNING"'; then
+              TARGET_POD=$(kubectl -n cloudsim get pods -l app=sim-worker --field-selector=status.phase=Running -o jsonpath='{.items[0].metadata.name}')
+              if [ -n "${TARGET_POD}" ]; then
+                echo "Deleting active worker pod ${TARGET_POD} mid-run..."
+                kubectl -n cloudsim delete pod "${TARGET_POD}" --grace-period=0 --force
+                KILLED="true"
+              fi
+            fi
+            if echo "${BODY}" | grep -q '"status":"COMPLETED"'; then
+              echo "Chaos run complete: ${BODY}"
+              CHAOS_SIG=$(echo "${BODY}" | sed -n 's/.*"signature":"\([^"]*\)".*/\1/p')
+              break
+            fi
+            sleep 0.25
+          done
+
+          echo "Last status: ${BODY}"
+          echo "Baseline sig=${BASELINE_SIG}"
+          echo "Chaos sig   =${CHAOS_SIG}"
+          test "${KILLED}" = "true"
+          test "${CHAOS_SIG}" = "${BASELINE_SIG}"
+          curl -sf http://localhost:8080/metrics | grep -E "sim_(runs_completed_total|recovery_attempts_total|workers_demand|events_per_window)"
+
+      - name: Dump cluster logs on failure
+        if: failure()
+        run: |
+          kubectl -n cloudsim get all,pvc,scaledobject || true
+          kubectl -n cloudsim logs deployment/sim-coordinator --tail=100 || true
+          kubectl -n cloudsim logs -l app=sim-worker --tail=100 || true
+          kubectl -n keda logs -l app=keda-operator --tail=50 || true

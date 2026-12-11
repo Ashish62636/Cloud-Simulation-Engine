@@ -177,6 +177,24 @@ message CheckpointAck {
   string error_message = 5;
 }
 
+message RestorePartition {
+  string run_id = 1;
+  int32 partition_id = 2;
+  int64 window_id = 3;
+  int64 attempt_id = 4;
+}
+
+message RestoreAck {
+  string run_id = 1;
+  int32 partition_id = 2;
+  int64 window_id = 3;
+  int64 attempt_id = 4;
+  bool has_next_local_event = 5;
+  int64 next_local_event_time_us = 6;
+  bool success = 7;
+  string error_message = 8;
+}
+
 message Heartbeat {
   string worker_pod_id = 1;
   string run_id = 2;
@@ -196,6 +214,7 @@ message WorkerMessage {
     PartitionSummary partition_summary = 3;
     CheckpointAck checkpoint_ack = 4;
     Heartbeat heartbeat = 5;
+    RestoreAck restore_ack = 6;
   }
 }
 
@@ -205,5 +224,6 @@ message CoordinatorMessage {
     WindowStart window_start = 2;
     Checkpoint checkpoint = 3;
     Shutdown shutdown = 4;
+    RestorePartition restore_partition = 5;
   }
 }

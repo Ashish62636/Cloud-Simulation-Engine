@@ -166,4 +166,59 @@ public final class Cloudlet {
         h = Hasher64.combine(h, perEntitySeq);
         return h;
     }
+
+    public Snapshot toSnapshot() {
+        return new Snapshot(
+                id,
+                lengthMi,
+                requiredPes,
+                vmId,
+                hostId,
+                state,
+                submittedAtUs,
+                queuedAtUs,
+                startedAtUs,
+                finishedAtUs,
+                remainingMicroMi,
+                lastProgressUs,
+                allocatedMips,
+                scheduleVersion,
+                perEntitySeq
+        );
+    }
+
+    public static Cloudlet fromSnapshot(Snapshot s) {
+        Cloudlet c = new Cloudlet(s.id(), s.lengthMi(), s.requiredPes(), s.submittedAtUs());
+        c.vmId = s.vmId();
+        c.hostId = s.hostId();
+        c.state = s.state();
+        c.queuedAtUs = s.queuedAtUs();
+        c.startedAtUs = s.startedAtUs();
+        c.finishedAtUs = s.finishedAtUs();
+        c.remainingMicroMi = s.remainingMicroMi();
+        c.lastProgressUs = s.lastProgressUs();
+        c.allocatedMips = s.allocatedMips();
+        c.scheduleVersion = s.scheduleVersion();
+        c.perEntitySeq = s.perEntitySeq();
+        return c;
+    }
+
+    public record Snapshot(
+            long id,
+            long lengthMi,
+            int requiredPes,
+            long vmId,
+            long hostId,
+            CloudletState state,
+            long submittedAtUs,
+            long queuedAtUs,
+            long startedAtUs,
+            long finishedAtUs,
+            long remainingMicroMi,
+            long lastProgressUs,
+            long allocatedMips,
+            long scheduleVersion,
+            long perEntitySeq
+    ) {
+    }
 }

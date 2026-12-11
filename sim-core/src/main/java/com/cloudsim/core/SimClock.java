@@ -32,4 +32,14 @@ public final class SimClock {
         }
         this.currentTick = targetTick;
     }
+
+    /**
+     * Restores clock state from a verified checkpoint snapshot.
+     */
+    public void restoreTick(long snapshotTick) {
+        if (snapshotTick < 0L) {
+            throw new IllegalArgumentException("snapshotTick must be >= 0, got " + snapshotTick);
+        }
+        this.currentTick = snapshotTick;
+    }
 }

@@ -19,11 +19,13 @@ import com.cloudsim.core.partition.ScenarioSpec.HostInit;
 import com.cloudsim.core.partition.ScenarioSpec.VmInit;
 import com.cloudsim.core.scheduler.CloudletScheduler;
 import com.cloudsim.core.scheduler.CloudletScheduler.VmView;
+import com.cloudsim.core.scheduler.RoundRobinCloudletScheduler;
 import com.cloudsim.core.scheduler.VmAllocationPolicy;
 import com.cloudsim.core.scheduler.VmAllocationPolicy.HostView;
 
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Deque;
 import java.util.HashSet;
 import java.util.List;
@@ -156,6 +158,123 @@ public final class PartitionExecutor {
     public long nextLocalEventTimeUs() {
         RemoteEvent next = localQueue.peek();
         return next == null ? Long.MAX_VALUE : next.event().timestampUs();
+    }
+
+    /**
+     * Exports a complete deterministic snapshot of this partition at a window boundary.
+     */
+    public PartitionSnapshot exportSnapshot(long windowId) {
+        List<RemoteEvent> queueCopy = new ArrayList<>(localQueue);
+        Collections.sort(queueCopy);
+
+        List<Vm.Snapshot> vmSnaps = new ArrayList<>(brokerVms.size());
+        for (Vm vm : brokerVms.values()) {
+            vmSnaps.add(vm.toSnapshot());
+        }
+        List<Cloudlet.Snapshot> brokerCloudletSnaps = new ArrayList<>(brokerCloudlets.size());
+        for (Cloudlet c : brokerCloudlets.values()) {
+            brokerCloudletSnaps.add(c.toSnapshot());
+        }
+        List<Long> dispatchedIds = new ArrayList<>(dispatchedCloudletIds);
+        Collections.sort(dispatchedIds);
+        List<Long> waitingIds = new ArrayList<>(waitingCloudletIds);
+
+        int rrIndex = cloudletScheduler instanceof RoundRobinCloudletScheduler rr ? rr.nextIndex() : 0;
+
+        List<Host.Snapshot> hostSnaps = new ArrayList<>(localHosts.size());
+        for (Host h : localHosts.values()) {
+            hostSnaps.add(h.toSnapshot());
+        }
+        List<Cloudlet.Snapshot> hostCloudletSnaps = new ArrayList<>(hostCloudlets.size());
+        for (Cloudlet c : hostCloudlets.values()) {
+            hostCloudletSnaps.add(c.toSnapshot());
+        }
+
+        return new PartitionSnapshot(
+                windowId,
+                partitionId,
+                clock.now(),
+                queueCopy,
+                new TreeMap<>(brokerHostShadows),
+                vmSnaps,
+                brokerCloudletSnaps,
+                dispatchedIds,
+                waitingIds,
+                brokerSeq,
+                placedVms,
+                rejectedVms,
+                completedCloudlets,
+                rrIndex,
+                hostSnaps,
+                hostCloudletSnaps,
+                signatureAccumulator.eventCount(),
+                signatureAccumulator.eventHashXor(),
+                signatureAccumulator.eventHashSum(),
+                totalEventsProcessed,
+                lazyCancelledEvents,
+                debugEventLog == null ? List.of() : List.copyOf(debugEventLog)
+        );
+    }
+
+    /**
+     * Restores this partition's complete state from a previously exported {@link PartitionSnapshot}.
+     */
+    public void restoreSnapshot(PartitionSnapshot snap) {
+        if (snap.partitionId() != this.partitionId) {
+            throw new IllegalArgumentException(
+                    "Snapshot partition " + snap.partitionId() + " != " + this.partitionId);
+        }
+        clock.restoreTick(snap.clockTickUs());
+        localQueue.clear();
+        localQueue.addAll(snap.localQueueEvents());
+
+        brokerHostShadows.clear();
+        brokerHostShadows.putAll(snap.brokerHostShadows());
+
+        brokerVms.clear();
+        for (Vm.Snapshot vs : snap.brokerVms()) {
+            brokerVms.put(vs.id(), Vm.fromSnapshot(vs));
+        }
+
+        brokerCloudlets.clear();
+        for (Cloudlet.Snapshot cs : snap.brokerCloudlets()) {
+            brokerCloudlets.put(cs.id(), Cloudlet.fromSnapshot(cs));
+        }
+
+        dispatchedCloudletIds.clear();
+        dispatchedCloudletIds.addAll(snap.dispatchedCloudletIds());
+
+        waitingCloudletIds.clear();
+        waitingCloudletIds.addAll(snap.waitingCloudletIds());
+
+        this.brokerSeq = snap.brokerSeq();
+        this.placedVms = snap.placedVms();
+        this.rejectedVms = snap.rejectedVms();
+        this.completedCloudlets = snap.completedCloudlets();
+
+        if (cloudletScheduler instanceof RoundRobinCloudletScheduler rr) {
+            rr.setNextIndex(snap.roundRobinNextIndex());
+        }
+
+        hostCloudlets.clear();
+        for (Cloudlet.Snapshot cs : snap.hostCloudlets()) {
+            hostCloudlets.put(cs.id(), Cloudlet.fromSnapshot(cs));
+        }
+
+        localHosts.clear();
+        for (Host.Snapshot hs : snap.localHosts()) {
+            localHosts.put(hs.id(), Host.fromSnapshot(hs, hostCloudlets));
+        }
+
+        signatureAccumulator.restoreEventCounters(
+                snap.eventCount(), snap.eventHashXor(), snap.eventHashSum());
+        this.totalEventsProcessed = snap.totalEventsProcessed();
+        this.lazyCancelledEvents = snap.lazyCancelledEvents();
+
+        if (debugEventLog != null) {
+            debugEventLog.clear();
+            debugEventLog.addAll(snap.debugExecutedEvents());
+        }
     }
 
     /**
