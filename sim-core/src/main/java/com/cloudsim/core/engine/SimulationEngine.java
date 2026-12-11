@@ -221,6 +221,7 @@ public final class SimulationEngine {
             case HOST_PLACEMENT_ACK -> handleHostPlacementAck(now, event.payloadId());
             case HOST_PLACEMENT_REJECT -> handleHostPlacementReject(now, event.payloadId());
             case VM_DESTROY -> handleVmDestroy(now, event.targetEntityId(), event.payloadId());
+            case VM_RELEASE_ACK -> handleVmReleaseAck(event.payloadId(), event.payloadValue());
             case CLOUDLET_SUBMIT -> handleCloudletSubmit(now, event.payloadId());
             case CLOUDLET_EXEC_REQUEST ->
                     handleCloudletExecRequest(now, event.targetEntityId(), event.payloadId(), event.payloadValue());
@@ -320,7 +321,22 @@ public final class SimulationEngine {
         }
         Host host = hosts.get(targetEntityId);
         if (host != null && host.releaseVm(vmId)) {
-            brokerHostShadows.put(host.id(), brokerHostShadows.get(host.id()).add(vm.requested()));
+            enqueue(new Event(
+                    now + config.networkLatencyTicks(),
+                    host.id(),
+                    host.nextSeq(),
+                    EventType.VM_RELEASE_ACK,
+                    PartitionRouter.BROKER_ENTITY_ID,
+                    vmId,
+                    host.id()
+            ));
+        }
+    }
+
+    private void handleVmReleaseAck(long vmId, long hostId) {
+        Vm vm = vms.get(vmId);
+        if (vm != null && brokerHostShadows.containsKey(hostId)) {
+            brokerHostShadows.put(hostId, brokerHostShadows.get(hostId).add(vm.requested()));
         }
     }
 
