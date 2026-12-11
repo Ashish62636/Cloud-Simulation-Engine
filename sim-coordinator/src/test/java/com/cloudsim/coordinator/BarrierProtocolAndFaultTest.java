@@ -55,10 +55,11 @@ class BarrierProtocolAndFaultTest {
         );
 
         AtomicReference<BarrierRunSession> sessionRef = new AtomicReference<>();
-        ExecutorService fakeExec = Executors.newFixedThreadPool(2);
+        ExecutorService w0Exec = Executors.newSingleThreadExecutor();
+        ExecutorService w1Exec = Executors.newSingleThreadExecutor();
         try {
-            FakeWorkerChannel w0 = new FakeWorkerChannel("fake-0", sessionRef, true, fakeExec);
-            FakeWorkerChannel w1 = new FakeWorkerChannel("fake-1", sessionRef, false, fakeExec);
+            FakeWorkerChannel w0 = new FakeWorkerChannel("fake-0", sessionRef, true, w0Exec);
+            FakeWorkerChannel w1 = new FakeWorkerChannel("fake-1", sessionRef, false, w1Exec);
 
             BarrierRunSession session = new BarrierRunSession(request, List.of(w0, w1));
             sessionRef.set(session);
@@ -69,7 +70,8 @@ class BarrierProtocolAndFaultTest {
             assertThat(session.duplicateFramesIgnored()).isGreaterThan(0L);
             assertThat(session.staleFramesIgnored()).isGreaterThan(0L);
         } finally {
-            fakeExec.shutdownNow();
+            w0Exec.shutdownNow();
+            w1Exec.shutdownNow();
         }
     }
 
