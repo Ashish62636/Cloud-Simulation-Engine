@@ -1,15 +1,21 @@
 package com.cloudsim.worker;
 
+import com.cloudsim.checkpoint.CheckpointStore;
+import com.cloudsim.checkpoint.FileCheckpointStore;
 import io.grpc.ManagedChannel;
 import io.grpc.ManagedChannelBuilder;
 
 import java.net.InetAddress;
+import java.nio.file.Path;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.logging.Logger;
 
 /**
- * Container entrypoint for a pooled {@code sim-worker} process.
+ * Container entrypoint for a pooled {@code sim-worker} process with checkpoint storage,
+ * heartbeat emission, pod-deletion-cost annotation updates, and HTTP health/drain endpoints.
  */
 public final class WorkerMain {
 
@@ -21,19 +27,79 @@ public final class WorkerMain {
     public static void main(String[] args) throws Exception {
         String host = envOrDefault("COORDINATOR_HOST", "localhost");
         int port = Integer.parseInt(envOrDefault("COORDINATOR_PORT", "9090"));
-        String podId = envOrDefault("WORKER_POD_ID", defaultWorkerId());
+        String podId = envOrDefault("WORKER_POD_ID", envOrDefault("POD_NAME", defaultWorkerId()));
+        String podName = envOrDefault("POD_NAME", podId);
+        String namespace = envOrDefault("POD_NAMESPACE", "");
+        int httpPort = Integer.parseInt(envOrDefault("WORKER_HTTP_PORT", "8081"));
+        long heartbeatMs = Long.parseLong(envOrDefault("HEARTBEAT_INTERVAL_MS", "2000"));
+        long drainTimeoutSec = Long.parseLong(envOrDefault("DRAIN_TIMEOUT_SECONDS", "55"));
+        String checkpointDir = System.getenv("CHECKPOINT_DIR");
 
-        LOG.info("Starting sim-worker podId=" + podId + " targeting " + host + ":" + port);
+        CheckpointStore checkpointStore = (checkpointDir != null && !checkpointDir.isBlank())
+                ? new FileCheckpointStore(Path.of(checkpointDir))
+                : null;
 
-        ManagedChannel channel = ManagedChannelBuilder.forAddress(host, port)
-                .usePlaintext()
-                .build();
+        LOG.info("Starting sim-worker podId=" + podId
+                + " targeting " + host + ":" + port
+                + (checkpointStore != null ? " checkpoints=" + checkpointDir : ""));
 
-        try (WorkerGrpcClient client = new WorkerGrpcClient(podId, channel, true)) {
-            Runtime.getRuntime().addShutdownHook(new Thread(client::close));
-            connectWithBackoff(client);
-            while (!client.awaitCompletion(1, TimeUnit.SECONDS)) {
-                // Keep waiting until stream completes or process terminates
+        AtomicBoolean draining = new AtomicBoolean(false);
+        AtomicReference<WorkerGrpcClient> activeClient = new AtomicReference<>();
+
+        try (PodDeletionCostUpdater deletionCost = new PodDeletionCostUpdater(podName, namespace);
+             WorkerHttpEndpoint http = new WorkerHttpEndpoint(
+                     httpPort,
+                     () -> {
+                         WorkerGrpcClient c = activeClient.get();
+                         return c != null && c.isReady();
+                     },
+                     () -> {
+                         draining.set(true);
+                         deletionCost.setBusy(false);
+                         WorkerGrpcClient c = activeClient.get();
+                         if (c != null) {
+                             c.drainGracefully(drainTimeoutSec, TimeUnit.SECONDS);
+                         }
+                     })) {
+            deletionCost.setBusy(false);
+            http.start();
+
+            Runtime.getRuntime().addShutdownHook(new Thread(() -> {
+                draining.set(true);
+                WorkerGrpcClient c = activeClient.get();
+                if (c != null) {
+                    c.drainGracefully(5, TimeUnit.SECONDS);
+                    c.close();
+                }
+            }));
+
+            while (!draining.get()) {
+                ManagedChannel channel = ManagedChannelBuilder.forAddress(host, port)
+                        .usePlaintext()
+                        .build();
+                try (WorkerGrpcClient client = new WorkerGrpcClient(
+                        podId,
+                        channel,
+                        true,
+                        checkpointStore,
+                        heartbeatMs,
+                        deletionCost::setBusy)) {
+                    activeClient.set(client);
+                    connectWithBackoff(client);
+                    while (!draining.get() && !client.awaitCompletion(1, TimeUnit.SECONDS)) {
+                        // Keep waiting while connected to coordinator
+                    }
+                } catch (Exception ex) {
+                    if (!draining.get()) {
+                        LOG.warning("Disconnected from coordinator (" + ex.getMessage() + "); retrying");
+                    }
+                } finally {
+                    deletionCost.setBusy(false);
+                    activeClient.set(null);
+                }
+                if (!draining.get()) {
+                    Thread.sleep(1_000L);
+                }
             }
         }
     }
