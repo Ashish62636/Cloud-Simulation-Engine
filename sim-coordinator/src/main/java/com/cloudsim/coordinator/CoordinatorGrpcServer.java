@@ -1,5 +1,6 @@
 package com.cloudsim.coordinator;
 
+import com.cloudsim.checkpoint.CheckpointStore;
 import com.cloudsim.core.engine.SimulationStats;
 import io.grpc.Server;
 import io.grpc.ServerBuilder;
@@ -17,7 +18,19 @@ public final class CoordinatorGrpcServer implements AutoCloseable {
     private final Server server;
 
     public CoordinatorGrpcServer(int port) {
-        this.service = new CoordinatorGrpcService();
+        this(port, new InMemoryRunQueueStore(), null,
+                CoordinatorGrpcService.DEFAULT_MAX_WORKER_REPLICAS,
+                CoordinatorGrpcService.DEFAULT_HEARTBEAT_TIMEOUT_MS);
+    }
+
+    public CoordinatorGrpcServer(
+            int port,
+            RunQueueStore queueStore,
+            CheckpointStore checkpointStore,
+            int maxWorkerReplicas,
+            long heartbeatTimeoutMs) {
+        this.service = new CoordinatorGrpcService(
+                queueStore, checkpointStore, maxWorkerReplicas, heartbeatTimeoutMs);
         this.server = ServerBuilder.forPort(port)
                 .addService(service)
                 .build();
@@ -25,6 +38,7 @@ public final class CoordinatorGrpcServer implements AutoCloseable {
 
     public void start() throws IOException {
         server.start();
+        service.resumeIncompleteRuns();
     }
 
     public int port() {
