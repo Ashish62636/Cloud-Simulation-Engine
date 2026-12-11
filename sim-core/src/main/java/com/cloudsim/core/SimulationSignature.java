@@ -70,5 +70,26 @@ public record SimulationSignature(
                     debugFullLogSha256
             );
         }
+
+        public long eventCount() {
+            return eventCount;
+        }
+
+        public long eventHashXor() {
+            return eventHashXor;
+        }
+
+        public long eventHashSum() {
+            return eventHashSum;
+        }
+
+        public void restoreEventCounters(long eventCount, long eventHashXor, long eventHashSum) {
+            this.eventCount = eventCount;
+            this.eventHashXor = eventHashXor;
+            this.eventHashSum = eventHashSum;
+            this.entityCount = 0L;
+            this.stateHashXor = 0L;
+            this.stateHashSum = 0L;
+        }
     }
 }

@@ -103,4 +103,61 @@ public final class Host {
         }
         return h;
     }
+
+    public Snapshot toSnapshot() {
+        java.util.List<Vm.Snapshot> vmSnapshots = new java.util.ArrayList<>(admittedVms.size());
+        java.util.Map<Long, java.util.List<Long>> activeIds = new LinkedHashMap<>();
+        for (Vm vm : admittedVms.values()) {
+            vmSnapshots.add(vm.toSnapshot());
+            Map<Long, Cloudlet> active = vmActiveCloudlets.get(vm.id());
+            java.util.List<Long> ids = new java.util.ArrayList<>();
+            if (active != null) {
+                ids.addAll(active.keySet());
+            }
+            activeIds.put(vm.id(), ids);
+        }
+        return new Snapshot(
+                id,
+                totalCapacity,
+                availableCapacity,
+                totalExecutedMicroMi,
+                perEntitySeq,
+                vmSnapshots,
+                activeIds
+        );
+    }
+
+    public static Host fromSnapshot(Snapshot s, Map<Long, Cloudlet> hostCloudletLookup) {
+        Host host = new Host(s.id(), s.totalCapacity());
+        host.availableCapacity = s.availableCapacity();
+        host.totalExecutedMicroMi = s.totalExecutedMicroMi();
+        host.perEntitySeq = s.perEntitySeq();
+        for (Vm.Snapshot vs : s.admittedVms()) {
+            Vm vm = Vm.fromSnapshot(vs);
+            host.admittedVms.put(vm.id(), vm);
+            Map<Long, Cloudlet> activeMap = new LinkedHashMap<>();
+            java.util.List<Long> activeIds = s.vmActiveCloudletIds().get(vm.id());
+            if (activeIds != null) {
+                for (Long cid : activeIds) {
+                    Cloudlet c = hostCloudletLookup.get(cid);
+                    if (c != null) {
+                        activeMap.put(cid, c);
+                    }
+                }
+            }
+            host.vmActiveCloudlets.put(vm.id(), activeMap);
+        }
+        return host;
+    }
+
+    public record Snapshot(
+            long id,
+            ResourceCapacity totalCapacity,
+            ResourceCapacity availableCapacity,
+            long totalExecutedMicroMi,
+            long perEntitySeq,
+            java.util.List<Vm.Snapshot> admittedVms,
+            Map<Long, java.util.List<Long>> vmActiveCloudletIds
+    ) {
+    }
 }

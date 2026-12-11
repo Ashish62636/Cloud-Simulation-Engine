@@ -105,4 +105,42 @@ public final class Vm {
         h = Hasher64.combine(h, perEntitySeq);
         return h;
     }
+
+    public Snapshot toSnapshot() {
+        return new Snapshot(
+                id,
+                requested,
+                hostId,
+                state,
+                createdAtUs,
+                placedAtUs,
+                startedAtUs,
+                destroyedAtUs,
+                perEntitySeq
+        );
+    }
+
+    public static Vm fromSnapshot(Snapshot s) {
+        Vm vm = new Vm(s.id(), s.requested(), s.createdAtUs());
+        vm.hostId = s.hostId();
+        vm.state = s.state();
+        vm.placedAtUs = s.placedAtUs();
+        vm.startedAtUs = s.startedAtUs();
+        vm.destroyedAtUs = s.destroyedAtUs();
+        vm.perEntitySeq = s.perEntitySeq();
+        return vm;
+    }
+
+    public record Snapshot(
+            long id,
+            ResourceCapacity requested,
+            long hostId,
+            VmState state,
+            long createdAtUs,
+            long placedAtUs,
+            long startedAtUs,
+            long destroyedAtUs,
+            long perEntitySeq
+    ) {
+    }
 }
