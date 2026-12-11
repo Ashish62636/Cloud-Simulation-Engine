@@ -2,7 +2,7 @@
 
 A deterministic, distributed discrete-event simulator for cloud workloads (**Hosts**, **VMs**, and **Cloudlets**) written in **Java 21**, designed to run identically from single-node baselines (`N = 1`) up to distributed worker clusters (`N = 2, 4, 8`) on Kubernetes with Prometheus/Grafana observability.
 
-> **Current Status:** Architecture finalized across two design reviews; **Phase 1 (Core Engine)** implemented and verified (`14/14` tests passing, including 1M+ event determinism). See [docs/architecture.md](docs/architecture.md) for the full technical specification.
+> **Current Status:** **Phase 1 (Core Engine)** and **Phase 2 (Distribution & Communication)** are implemented, merged into `main`, and verified (`34/34` Maven tests + 4-worker Docker Compose CI smoke run). Ready to begin **Phase 3 (Cloud Scale & Resilience)**. See [docs/architecture.md](docs/architecture.md) for the full technical specification.
 
 ---
 
@@ -12,14 +12,20 @@ A deterministic, distributed discrete-event simulator for cloud workloads (**Hos
 .
 ├── .github/
 │   └── workflows/
-│       └── ci.yml           # GitHub Actions CI (JDK 21, mvn test, Phase 1 CLI smoke run)
-├── pom.xml                  # Maven multi-module parent (Java 21, JUnit 5, AssertJ, jqwik)
+│       └── ci.yml           # GitHub Actions CI (JDK 21 tests, CLI smoke run, Docker Compose smoke)
+├── .dockerignore            # Docker build context exclusions
+├── pom.xml                  # Maven multi-module parent (Java 21, JUnit 5, AssertJ, jqwik, gRPC)
+├── deploy/
+│   └── docker/
+│       ├── Dockerfile.coordinator  # Multi-stage Maven + jlink minimal JRE image
+│       ├── Dockerfile.worker       # Multi-stage Maven + jlink minimal JRE image
+│       └── docker-compose.yml      # 1 coordinator + 4 worker replicas smoke topology
 ├── docs/
 │   └── architecture.md      # System architecture, protocols, and determinism invariants
-├── sim-proto/               # Protobuf schemas & generated gRPC stubs (Phase 2)
-├── sim-core/                # Pure deterministic DES loop, domain entities, Broker LP, schedulers
-├── sim-worker/              # Worker runtime, gRPC client, barrier execution, snapshots (Phase 2-3)
-├── sim-coordinator/         # Long-lived gRPC server, Redis run queue, barriers, routing (Phase 2-3)
+├── sim-proto/               # cloudsim.engine.v1 .proto schemas, gRPC stubs, and ProtoCodec
+├── sim-core/                # Pure deterministic DES loop, partitioned executor, Broker LP, schedulers
+├── sim-worker/              # Pooled gRPC worker client, chunked window session, container entrypoint
+├── sim-coordinator/         # Long-lived gRPC server, gang-scheduler, barrier loop, event routing
 └── sim-bench/               # Seeded workload CLI & scaling benchmark harness
 ```
 
@@ -97,20 +103,37 @@ Rather than jumping straight into distributed code, the engine design went throu
   - **Phase 2–3 (Containers & K8s):** Public-repo GitHub Actions runners (`4 vCPUs / 16 GB RAM`, unlimited minutes) for automated `docker compose` / `Kind` tests, paired with **Play with Kubernetes** for interactive multi-node K8s/KEDA/chaos verification (and `.wslconfig` memory/CPU caps if testing locally via Docker Desktop).
   - **Phase 4 (10M/100M Benchmarks & Observability):** Dedicated Linux VM + remote Grafana Cloud dashboards to avoid saturating a local workstation.
 
+### Stage 5 — Phase 2 Implementation, gRPC Barriers & Docker Smoke CI (Completed)
+**What was built:**
+- **Partitioned DES core (`sim-core`):** Added `PartitionExecutor`, `ScenarioSpec`, `RemoteEvent`, `PartitionSummaryData`, policy type enums, and `VM_RELEASE_ACK` so `N = 1` (shared Broker + Hosts on partition 0) and `N >= 2` (dedicated Broker on partition 0, sorted round-robin Hosts on `1..N-1`) execute identically.
+- **gRPC & Protobuf contract (`sim-proto`):** Defined `SimulationCoordinatorService.RunSimulation` bi-directional streaming RPC in `cloudsim.engine.v1` using `io.github.ascopes:protobuf-maven-plugin`, paired with `ProtoCodec` and 10,000-event batch chunking.
+- **Worker & Coordinator (`sim-worker`, `sim-coordinator`):** Implemented `PartitionWorkerSession`, `WorkerGrpcClient` (with startup retry backoff and idle reuse), `BarrierRunSession` (global `tStart` lower bound over worker queues + buffered events, duplicate/stale `WindowDone` rejection, missing-chunk timeout), and `CoordinatorGrpcService` (gang-scheduling + clean stream half-close).
+- **Containerization & CI (`deploy/docker/`, `.github/workflows/ci.yml`):** Built multi-stage `jlink` Dockerfiles (`jdeps`-minimized Java 21 runtime on `debian:bookworm-slim` running as non-root `appuser`, skipping test compilation via `-Dmaven.test.skip=true` so coordinator builds cleanly without `sim-worker` test sources), `docker-compose.yml` (1 coordinator + 4 workers), and a `docker-compose-smoke` CI job.
+
+**Verified test results (`mvn test` + CI):**
+- `sim-core` (23 tests): `CoreUnitsAndOrderingTest` (9), `PartitionExecutorEquivalenceTest` (9 across `N = 1, 2, 4, 8` including full-log SHA-256 and placement rejections), `SimulationEngineTest` (4), `SimulationPropertiesTest` (1, 30 jqwik tries).
+- `sim-worker` (2 tests): `PartitionWorkerSessionTest` (multi-chunk `WindowStart` reassembly, idempotent duplicate replay, batch chunking).
+- `sim-coordinator` (9 tests): `BarrierProtocolAndFaultTest` (3 fake-worker, duplicate/stale frame, missing-chunk timeout, and worker disconnect tests) and `DistributedEquivalenceTest` (6 end-to-end Netty gRPC equivalence tests for `N = 1, 2, 4, 8` and sequential multi-run worker pooling).
+- **CI `docker-compose-smoke`:** Verified building both `jlink` images and running a 4-worker distributed simulation end-to-end on GitHub Actions.
+
 ---
 
-## Quickstart (Phase 1)
+## Quickstart
 
-Requires **JDK 21+** and **Maven 3.9+**.
+Requires **JDK 21+** and **Maven 3.9+** (plus **Docker** for Phase 2 multi-container runs).
 
 ```bash
-# Run all unit, golden-file, determinism, 1M-event, and jqwik property tests
+# Run all Phase 1 & Phase 2 unit, equivalence, fault, and property tests
 mvn test
 
 # Run the Phase 1 CLI smoke benchmark with a capped heap
 java -Xms256m -Xmx1g -XX:+UseG1GC \
   -cp "sim-bench/target/classes:sim-core/target/classes" \
   com.cloudsim.bench.Phase1CliRunner 42 250000
+
+# Run a 4-worker distributed simulation via Docker Compose
+docker compose -f deploy/docker/docker-compose.yml up \
+  --build --abort-on-container-exit --exit-code-from coordinator
 ```
 *(On Windows PowerShell, use `;` instead of `:` in `-cp`.)*
 
@@ -132,6 +155,6 @@ git push -u origin <type>/<short-name>
 ## Roadmap
 
 - [x] **Phase 1:** Deterministic single-node DES core engine, schedulers, workload generator, 1M-event & 100-run determinism tests
-- [ ] **Phase 2:** `sim-proto` gRPC/Protobuf schemas, `sim-coordinator` barrier loop & routing, `sim-worker` partition execution, Docker multi-stage (`jlink`) images, `N = 1, 2, 4` equivalence tests
+- [x] **Phase 2:** `sim-proto` gRPC/Protobuf schemas, `sim-coordinator` barrier loop & routing, `sim-worker` partition execution, Docker multi-stage (`jlink`) images, `N = 1, 2, 4, 8` equivalence & fault tests, Docker Compose CI smoke run
 - [ ] **Phase 3:** Kubernetes manifests, Redis queue + KEDA `sim_workers_demand` scaling, atomic versioned checkpointing, pod-kill chaos recovery tests
 - [ ] **Phase 4:** Micrometer `/metrics`, Prometheus & Grafana JSON dashboards, `sim-bench` 1M/10M/100M scaling & Amdahl report, optional Control Plane REST/UI
