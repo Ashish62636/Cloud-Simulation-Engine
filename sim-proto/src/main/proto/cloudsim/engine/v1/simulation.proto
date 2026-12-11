@@ -1,0 +1,209 @@
+syntax = "proto3";
+
+package cloudsim.engine.v1;
+
+option java_multiple_files = true;
+option java_package = "com.cloudsim.proto.v1";
+option java_outer_classname = "SimulationProto";
+
+service SimulationCoordinatorService {
+  // Bidirectional stream for pooled worker registration, time-window barriers, and checkpoints.
+  rpc RunSimulation(stream WorkerMessage) returns (stream CoordinatorMessage);
+}
+
+enum WorkerStatusProto {
+  WORKER_STATUS_UNSPECIFIED = 0;
+  WORKER_STATUS_IDLE = 1;
+  WORKER_STATUS_BUSY = 2;
+}
+
+enum EventTypeProto {
+  EVENT_TYPE_UNSPECIFIED = 0;
+  EVENT_TYPE_VM_CREATE = 1;
+  EVENT_TYPE_VM_PLACEMENT_REQUEST = 2;
+  EVENT_TYPE_HOST_PLACEMENT_ACK = 3;
+  EVENT_TYPE_HOST_PLACEMENT_REJECT = 4;
+  EVENT_TYPE_VM_DESTROY = 5;
+  EVENT_TYPE_VM_RELEASE_ACK = 6;
+  EVENT_TYPE_CLOUDLET_SUBMIT = 7;
+  EVENT_TYPE_CLOUDLET_EXEC_REQUEST = 8;
+  EVENT_TYPE_CLOUDLET_FINISH = 9;
+  EVENT_TYPE_CLOUDLET_COMPLETE = 10;
+}
+
+message ResourceCapacityProto {
+  int64 mips = 1;
+  int32 cores = 2;
+  int64 ram_mb = 3;
+  int64 bw_mbps = 4;
+  int64 storage_mb = 5;
+}
+
+message VmPayloadProto {
+  ResourceCapacityProto requested = 1;
+}
+
+message CloudletPayloadProto {
+  int64 length_mi = 1;
+  int32 required_pes = 2;
+  int64 submitted_at_us = 3;
+  int64 queued_at_us = 4;
+}
+
+message EventProto {
+  int64 timestamp_us = 1;
+  int64 source_entity_id = 2;
+  int64 per_entity_seq = 3;
+  EventTypeProto type = 4;
+  int64 target_entity_id = 5;
+  int64 payload_id = 6;
+  int64 payload_value = 7;
+  oneof attachment {
+    VmPayloadProto vm_payload = 8;
+    CloudletPayloadProto cloudlet_payload = 9;
+  }
+}
+
+message HostInitProto {
+  int64 id = 1;
+  string name = 2;
+  ResourceCapacityProto capacity = 3;
+}
+
+message VmInitProto {
+  int64 id = 1;
+  string name = 2;
+  ResourceCapacityProto requested = 3;
+  int64 submit_at_us = 4;
+}
+
+message CloudletInitProto {
+  int64 id = 1;
+  string name = 2;
+  int64 length_mi = 3;
+  int32 required_pes = 4;
+  int64 submit_at_us = 5;
+}
+
+message WorkloadSpecProto {
+  int32 host_count = 1;
+  ResourceCapacityProto host_capacity = 2;
+  int32 vm_count = 3;
+  ResourceCapacityProto vm_capacity = 4;
+  int32 cloudlet_count = 5;
+  int64 first_cloudlet_at_us = 6;
+  int64 mean_inter_arrival_us = 7;
+  int64 min_cloudlet_length_mi = 8;
+  int64 max_cloudlet_length_mi = 9;
+  int32 cloudlet_pes = 10;
+}
+
+message RegisterWorker {
+  string worker_pod_id = 1;
+  WorkerStatusProto status = 2;
+}
+
+message AssignPartition {
+  string run_id = 1;
+  int32 partition_id = 2;
+  int32 worker_count = 3;
+  int64 run_seed = 4;
+  int64 network_latency_ticks = 5;
+  int64 lookahead_ticks = 6;
+  bool capture_full_event_log = 7;
+  string vm_allocation_policy = 8;
+  string cloudlet_scheduler = 9;
+  WorkloadSpecProto workload_spec = 10;
+  repeated HostInitProto hosts = 11;
+  repeated VmInitProto vms = 12;
+  repeated CloudletInitProto cloudlets = 13;
+}
+
+message WindowStart {
+  string run_id = 1;
+  int64 window_id = 2;
+  int64 attempt_id = 3;
+  int64 t_start_us = 4;
+  int64 t_end_us = 5;
+  int32 chunk_index = 6;
+  bool is_last_chunk = 7;
+  repeated EventProto inbound_events = 8;
+}
+
+message WindowDone {
+  string run_id = 1;
+  int32 partition_id = 2;
+  int64 window_id = 3;
+  int64 attempt_id = 4;
+  bool has_next_local_event = 5;
+  int64 next_local_event_time_us = 6;
+  int32 chunk_index = 7;
+  bool is_last_chunk = 8;
+  repeated EventProto outgoing_events = 9;
+  int64 events_processed_in_window = 10;
+  int64 lazy_cancelled_in_window = 11;
+}
+
+message PartitionSummary {
+  string run_id = 1;
+  int32 partition_id = 2;
+  int64 event_count = 3;
+  int64 event_hash_xor = 4;
+  int64 event_hash_sum = 5;
+  int64 entity_count = 6;
+  int64 state_hash_xor = 7;
+  int64 state_hash_sum = 8;
+  int64 lazy_cancelled_events = 9;
+  int32 placed_vms = 10;
+  int32 rejected_vms = 11;
+  int32 completed_cloudlets = 12;
+  int64 total_executed_micro_mi = 13;
+  int64 total_wait_us = 14;
+  int32 started_cloudlets = 15;
+  int64 max_clock_us = 16;
+  repeated EventProto debug_executed_events = 17;
+}
+
+message Checkpoint {
+  string run_id = 1;
+  int64 window_id = 2;
+}
+
+message CheckpointAck {
+  string run_id = 1;
+  int32 partition_id = 2;
+  int64 window_id = 3;
+  bool success = 4;
+  string error_message = 5;
+}
+
+message Heartbeat {
+  string worker_pod_id = 1;
+  string run_id = 2;
+  int32 partition_id = 3;
+  int64 window_id = 4;
+}
+
+message Shutdown {
+  string run_id = 1;
+  string reason = 2;
+}
+
+message WorkerMessage {
+  oneof payload {
+    RegisterWorker register_worker = 1;
+    WindowDone window_done = 2;
+    PartitionSummary partition_summary = 3;
+    CheckpointAck checkpoint_ack = 4;
+    Heartbeat heartbeat = 5;
+  }
+}
+
+message CoordinatorMessage {
+  oneof payload {
+    AssignPartition assign_partition = 1;
+    WindowStart window_start = 2;
+    Checkpoint checkpoint = 3;
+    Shutdown shutdown = 4;
+  }
+}
