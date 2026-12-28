@@ -320,6 +320,10 @@ class Phase3ChaosRecoveryTest {
             assertThat(metricsResp.body()).contains("sim_runs_completed_total 1");
             assertThat(metricsResp.body()).contains("sim_runs_rejected_total 1");
             assertThat(metricsResp.body()).contains("sim_events_per_window");
+            assertThat(metricsResp.body()).contains("sim_barrier_wait_seconds_bucket{le=\"+Inf\"}");
+            assertThat(metricsResp.body()).contains("sim_checkpoint_duration_seconds_bucket{le=\"+Inf\"}");
+            assertThat(metricsResp.body()).doesNotContain("run_id=");
+            assertThat(metricsResp.body()).doesNotContain("http-ok");
         } finally {
             closeAll(workers);
         }

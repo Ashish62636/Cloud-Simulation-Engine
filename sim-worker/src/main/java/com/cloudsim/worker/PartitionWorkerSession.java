@@ -33,6 +33,7 @@ import java.util.Objects;
 public final class PartitionWorkerSession {
 
     private final CheckpointStore checkpointStore;
+    private final WorkerMetrics metrics;
 
     private volatile String currentRunId;
     private volatile int currentPartitionId = -1;
@@ -44,14 +45,20 @@ public final class PartitionWorkerSession {
 
     private volatile long lastCompletedWindowId = -1L;
     private long lastCompletedAttemptId = -1L;
+    private int lastObservedRejectedVms = 0;
     private List<WindowDone> cachedLastWindowDone = List.of();
 
     public PartitionWorkerSession() {
-        this(null);
+        this(null, null);
     }
 
     public PartitionWorkerSession(CheckpointStore checkpointStore) {
+        this(checkpointStore, null);
+    }
+
+    public PartitionWorkerSession(CheckpointStore checkpointStore, WorkerMetrics metrics) {
         this.checkpointStore = checkpointStore;
+        this.metrics = metrics;
     }
 
     public boolean isBusy() {
@@ -92,6 +99,7 @@ public final class PartitionWorkerSession {
         this.bufferingAttemptId = -1L;
         this.lastCompletedWindowId = -1L;
         this.lastCompletedAttemptId = -1L;
+        this.lastObservedRejectedVms = 0;
         this.cachedLastWindowDone = List.of();
     }
 
@@ -133,10 +141,34 @@ public final class PartitionWorkerSession {
         }
 
         Collections.sort(pendingInbound);
+        long execStartNs = System.nanoTime();
         WindowStepResult result = executor.executeWindow(msg.getTEndUs(), pendingInbound);
+        long execDurationNs = System.nanoTime() - execStartNs;
         pendingInbound.clear();
         bufferingWindowId = -1L;
         bufferingAttemptId = -1L;
+
+        if (metrics != null) {
+            double driftSec = Math.max(0L, executor.clock().now() - msg.getTStartUs()) / 1_000_000.0;
+            boolean ownsBroker = executor.ownsBroker();
+            int rejDelta = 0;
+            double vmEfficiency = 1.0;
+            if (ownsBroker) {
+                int req = executor.requestedVmCount();
+                vmEfficiency = req == 0 ? 1.0 : (double) executor.placedVmCount() / req;
+                int curRej = executor.rejectedVmCount();
+                rejDelta = Math.max(0, curRej - lastObservedRejectedVms);
+                lastObservedRejectedVms = curRej;
+            }
+            metrics.recordWindow(
+                    result.eventsProcessedInWindow(),
+                    execDurationNs,
+                    executor.localQueueSize(),
+                    driftSec,
+                    ownsBroker,
+                    rejDelta,
+                    vmEfficiency);
+        }
 
         List<List<RemoteEvent>> chunks = ProtoCodec.chunkList(
                 result.outgoingRemoteEvents(), ProtoCodec.DEFAULT_CHUNK_SIZE);
@@ -182,9 +214,13 @@ public final class PartitionWorkerSession {
                     .build();
         }
         try {
+            long startNs = System.nanoTime();
             if (checkpointStore != null) {
                 PartitionSnapshot snapshot = exec.exportSnapshot(msg.getWindowId());
                 checkpointStore.saveWorkerSnapshot(runId, partitionId, msg.getWindowId(), snapshot);
+            }
+            if (metrics != null) {
+                metrics.recordCheckpoint(System.nanoTime() - startNs);
             }
             return CheckpointAck.newBuilder()
                     .setRunId(msg.getRunId())
@@ -237,6 +273,7 @@ public final class PartitionWorkerSession {
             bufferingAttemptId = -1L;
             lastCompletedWindowId = msg.getWindowId();
             lastCompletedAttemptId = -1L;
+            lastObservedRejectedVms = exec.rejectedVmCount();
             cachedLastWindowDone = List.of();
             long nextLocal = exec.nextLocalEventTimeUs();
             return RestoreAck.newBuilder()
@@ -269,8 +306,12 @@ public final class PartitionWorkerSession {
         this.currentRunId = null;
         this.currentPartitionId = -1;
         this.lastCompletedWindowId = -1L;
+        this.lastObservedRejectedVms = 0;
         this.pendingInbound.clear();
         this.cachedLastWindowDone = List.of();
+        if (metrics != null) {
+            metrics.resetIdle();
+        }
         return summary;
     }
 }

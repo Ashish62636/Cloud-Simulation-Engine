@@ -45,6 +45,7 @@ public final class WorkerMain {
 
         AtomicBoolean draining = new AtomicBoolean(false);
         AtomicReference<WorkerGrpcClient> activeClient = new AtomicReference<>();
+        WorkerMetrics metrics = new WorkerMetrics();
 
         try (PodDeletionCostUpdater deletionCost = new PodDeletionCostUpdater(podName, namespace);
              WorkerHttpEndpoint http = new WorkerHttpEndpoint(
@@ -60,7 +61,8 @@ public final class WorkerMain {
                          if (c != null) {
                              c.drainGracefully(drainTimeoutSec, TimeUnit.SECONDS);
                          }
-                     })) {
+                     },
+                     metrics::scrape)) {
             deletionCost.setBusy(false);
             http.start();
 
@@ -83,7 +85,8 @@ public final class WorkerMain {
                         true,
                         checkpointStore,
                         heartbeatMs,
-                        deletionCost::setBusy)) {
+                        deletionCost::setBusy,
+                        metrics)) {
                     activeClient.set(client);
                     connectWithBackoff(client);
                     while (!draining.get() && !client.awaitCompletion(1, TimeUnit.SECONDS)) {
