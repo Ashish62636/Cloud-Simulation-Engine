@@ -2,7 +2,7 @@
 
 A deterministic, distributed discrete-event simulator for cloud workloads (**Hosts**, **VMs**, and **Cloudlets**) written in **Java 21**, designed to run identically from single-node baselines (`N = 1`) up to distributed worker clusters (`N = 2, 4, 8`) on Kubernetes with Prometheus/Grafana observability.
 
-> **Current Status:** **Phase 1 (Core Engine)**, **Phase 2 (Distribution & Communication)**, and **Phase 3 (Cloud Scale & Resilience)** are implemented on `phase-3/k8s-resilience` and verified with `46/46` Maven unit, equivalence, snapshot, HTTP, and chaos-recovery tests plus Kubernetes/KEDA manifests for GitHub Actions `Kind` CI. Ready next for PR merge and **Phase 4 (Observability & 10M/100M Scale)**. See [docs/architecture.md](docs/architecture.md) for the full technical specification.
+> **Current Status:** **Phases 1–3** are complete on `main` (verified end-to-end with Kind + KEDA pod-kill chaos CI), and **Phase 4A (Observability & Dashboards)** is implemented on `phase-4/observability` with `49/49` Maven tests passing (`Micrometer PrometheusMeterRegistry`, Prometheus scrape + recording rules, and Grafana overview dashboard). Next up: **Phase 4B (Scaling Benchmarks)** and **Phase 4C (Control Plane SSE + Web UI)**. See [docs/architecture.md](docs/architecture.md) for the full technical specification.
 
 ---
 
@@ -29,6 +29,13 @@ A deterministic, distributed discrete-event simulator for cloud workloads (**Hos
 │       ├── coordinator.yaml        # Long-lived coordinator Deployment + ClusterIP Service
 │       ├── worker.yaml             # KEDA-managed worker Deployment with /drain preStop & probes
 │       └── keda-scaledobject.yaml  # KEDA metrics-api ScaledObject tracking sim_workers_demand
+│   ├── prometheus/
+│   │   ├── prometheus.yml          # Scrape config (coordinator, K8s worker SD, run_id labeldrop)
+│   │   └── recording-rules.yml     # 15s p95 latency & event throughput recording rules
+│   └── grafana/
+│       ├── dashboards/
+│       │   └── cloudsim-overview.json  # 10-panel DES throughput, barrier, drift & checkpoint dashboard
+│       └── provisioning/           # Datasource & dashboard provisioning YAML configs
 ├── docs/
 │   └── architecture.md      # System architecture, protocols, and determinism invariants
 ├── sim-proto/               # cloudsim.engine.v1 .proto schemas, CheckpointStore/Codec, ProtoCodec
@@ -142,6 +149,14 @@ Rather than jumping straight into distributed code, the engine design went throu
 - `sim-worker` (4 tests): `PartitionWorkerSessionTest` (4 — chunking, duplicate replay, checkpoint/restore round-trip, `/healthz` + `/readyz` + `/drain`).
 - `sim-coordinator` (14 tests): `BarrierProtocolAndFaultTest` (3), `DistributedEquivalenceTest` (6), `Phase3ChaosRecoveryTest` (5 — mid-run gRPC worker crash recovery matching baseline SHA-256 signature, submit-time `N > maxWorkerReplicas` rejection, heartbeat timeout recovery, HTTP `/api/keda/demand` + `/metrics` + `/api/runs`, and `maxRecoveryAttempts` exhaustion -> `FAILED`).
 
+### Stage 7 — Phase 4A: Micrometer Observability, Prometheus & Grafana Dashboards
+**What was built:**
+- **Micrometer Prometheus registries (`sim-worker`, `sim-coordinator`):** Added `io.micrometer:micrometer-registry-prometheus` (`1.14.3`) in [WorkerMetrics.java](sim-worker/src/main/java/com/cloudsim/worker/WorkerMetrics.java) (exposed at `/metrics` on port `8081`: `sim_events_processed_total`, `sim_event_queue_depth`, `sim_window_duration_seconds`, `sim_clock_drift`, `sim_vm_allocation_efficiency`, `sim_vm_rejections_total`, `sim_checkpoint_duration_seconds`) and [CoordinatorMetrics.java](sim-coordinator/src/main/java/com/cloudsim/coordinator/CoordinatorMetrics.java) (exposed at `/metrics` on port `8080`, adding `sim_barrier_wait_seconds`, `sim_checkpoint_duration_seconds`, `sim_events_processed_total`, and live gauges bound with strong references). All histograms omit `run_id` labels to keep cardinality constant.
+- **Prometheus & Grafana provisioning (`deploy/prometheus/`, `deploy/grafana/`, `deploy/k8s/`):** Added pod scrape annotations on `coordinator.yaml` and `worker.yaml`, Prometheus Kubernetes SD + `labeldrop` + p95 recording rules, Grafana datasource/dashboard provisioning YAML, and a 10-panel Grafana 11+ dashboard (`schemaVersion: 41`) covering worker demand, event throughput, barrier wait vs. compute p50/p95, queue depth, clock drift, VM efficiency, and checkpoint/recovery metrics.
+
+**Verified test results (`mvn -B clean test` — `49/49` tests passing):**
+- `sim-core` (26 tests), `sim-proto` (2 tests), `sim-worker` (5 tests including `WorkerMetricsTest`), `sim-coordinator` (16 tests including `ObservabilityArtifactsTest` validating schema/grid bounds/`histogram_quantile` grouping and `Phase3ChaosRecoveryTest` verifying coordinator histogram buckets and zero `run_id` cardinality leaks).
+
 ---
 
 ## Quickstart
@@ -183,4 +198,7 @@ git push -u origin <type>/<short-name>
 - [x] **Phase 1:** Deterministic single-node DES core engine, schedulers, workload generator, 1M-event & 100-run determinism tests
 - [x] **Phase 2:** `sim-proto` gRPC/Protobuf schemas, `sim-coordinator` barrier loop & routing, `sim-worker` partition execution, Docker multi-stage (`jlink`) images, `N = 1, 2, 4, 8` equivalence & fault tests, Docker Compose CI smoke run
 - [x] **Phase 3:** Kubernetes manifests, Redis queue + KEDA `sim_workers_demand` scaling, atomic versioned checkpointing, coordinator/worker crash recovery & `Kind` chaos CI job
-- [ ] **Phase 4:** Micrometer `/metrics`, Prometheus & Grafana JSON dashboards, `sim-bench` 1M/10M/100M scaling & Amdahl report, optional Control Plane REST/UI
+- [ ] **Phase 4:** *(In progress — Part-wise)*
+  - [x] **Part 4A:** Micrometer `PrometheusMeterRegistry` (`/metrics` on coordinator & workers), Prometheus scrape/recording rules, Grafana JSON dashboard (`cloudsim-overview.json`)
+  - [ ] **Part 4B:** `sim-bench` 1M/10M/100M distributed scaling & lookahead sensitivity benchmark report
+  - [ ] **Part 4C:** Control Plane SSE + Figma & Next.js Web UI verified with Playwright

@@ -44,6 +44,7 @@ public final class BarrierRunSession {
     private final int workerCount;
     private final CheckpointStore checkpointStore;
     private final CoordinatorCheckpoint restoredCheckpoint;
+    private final CoordinatorMetrics metrics;
     private final CompletableFuture<SimulationStats> resultFuture = new CompletableFuture<>();
 
     private final Object lock = new Object();
@@ -83,6 +84,16 @@ public final class BarrierRunSession {
             CheckpointStore checkpointStore,
             long attemptId,
             CoordinatorCheckpoint restoredCheckpoint) {
+        this(request, workers, checkpointStore, attemptId, restoredCheckpoint, null);
+    }
+
+    public BarrierRunSession(
+            RunRequest request,
+            List<WorkerChannel> workers,
+            CheckpointStore checkpointStore,
+            long attemptId,
+            CoordinatorCheckpoint restoredCheckpoint,
+            CoordinatorMetrics metrics) {
         this.request = Objects.requireNonNull(request, "request must not be null");
         this.workers = List.copyOf(Objects.requireNonNull(workers, "workers must not be null"));
         this.workerCount = request.config().workerCount();
@@ -96,6 +107,7 @@ public final class BarrierRunSession {
         this.checkpointStore = checkpointStore;
         this.activeAttemptId = attemptId;
         this.restoredCheckpoint = restoredCheckpoint;
+        this.metrics = metrics;
         this.nextLocalTimes = new long[workerCount];
         Arrays.fill(this.nextLocalTimes, Long.MAX_VALUE);
         this.inboundBuffers = emptyPartitionLists(workerCount);
@@ -228,6 +240,7 @@ public final class BarrierRunSession {
                 this.inboundBuffers = emptyPartitionLists(workerCount);
             }
 
+            long barrierStartNs = System.nanoTime();
             for (int p = 0; p < workerCount; p++) {
                 List<RemoteEvent> inbound = dispatchBuffers.get(p);
                 Collections.sort(inbound);
@@ -236,12 +249,14 @@ public final class BarrierRunSession {
 
             awaitFuture(windowLatch, request.windowTimeoutMs(),
                     "Timed out waiting for WindowDone on windowId=" + windowId);
+            long barrierWaitNs = System.nanoTime() - barrierStartNs;
 
             boolean triggerCheckpoint;
             CompletableFuture<Void> ckptLatch = null;
             long savedNextTStart = Long.MAX_VALUE;
             long[] savedNextLocalTimes = null;
             List<List<RemoteEvent>> savedInboundBuffers = null;
+            long eventsInWindow = 0L;
 
             synchronized (lock) {
                 if (terminated) {
@@ -250,6 +265,7 @@ public final class BarrierRunSession {
                 totalWindowsExecuted++;
                 for (int p = 0; p < workerCount; p++) {
                     PartitionAccumulator acc = windowAccumulators[p];
+                    eventsInWindow += acc.eventsProcessedInWindow;
                     totalEventsProcessedInSession += acc.eventsProcessedInWindow;
                     nextLocalTimes[p] = acc.hasNextLocalEvent ? acc.nextLocalEventTimeUs : Long.MAX_VALUE;
                     for (RemoteEvent out : acc.outgoingEvents) {
@@ -274,8 +290,12 @@ public final class BarrierRunSession {
                     savedInboundBuffers = copyBuffers(inboundBuffers);
                 }
             }
+            if (metrics != null) {
+                metrics.recordBarrierWindow(barrierWaitNs, eventsInWindow);
+            }
 
             if (triggerCheckpoint) {
+                long ckptStartNs = System.nanoTime();
                 Checkpoint ckptMsg = Checkpoint.newBuilder()
                         .setRunId(request.runId())
                         .setWindowId(windowId)
@@ -309,6 +329,9 @@ public final class BarrierRunSession {
                     checkpointsCommitted++;
                 }
                 checkpointStore.pruneOlderThan(request.runId(), windowId);
+                if (metrics != null) {
+                    metrics.recordCheckpoint(System.nanoTime() - ckptStartNs);
+                }
             }
 
             windowId++;

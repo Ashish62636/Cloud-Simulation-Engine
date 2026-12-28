@@ -1,0 +1,252 @@
+{
+  "uid": "cloudsim-overview-v1",
+  "title": "Cloud Simulation Engine - Distributed DES Overview",
+  "tags": ["cloudsim", "distributed-des", "kubernetes"],
+  "timezone": "browser",
+  "schemaVersion": 41,
+  "version": 1,
+  "refresh": "5s",
+  "time": { "from": "now-30m", "to": "now" },
+  "templating": {
+    "list": [
+      {
+        "name": "datasource",
+        "type": "datasource",
+        "query": "prometheus",
+        "label": "Prometheus",
+        "includeAll": false
+      },
+      {
+        "name": "worker",
+        "type": "query",
+        "datasource": { "type": "prometheus", "uid": "${datasource}" },
+        "query": { "query": "label_values(sim_events_processed_total{job=\"sim-worker\"}, instance)", "refId": "A" },
+        "refresh": 2,
+        "includeAll": true,
+        "multi": true,
+        "label": "Worker Instance"
+      }
+    ]
+  },
+  "annotations": { "list": [] },
+  "panels": [
+    {
+      "id": 1,
+      "type": "stat",
+      "title": "KEDA Worker Demand",
+      "gridPos": { "x": 0, "y": 0, "w": 6, "h": 4 },
+      "datasource": { "type": "prometheus", "uid": "${datasource}" },
+      "targets": [
+        { "expr": "sim_workers_demand", "legendFormat": "Demand", "refId": "A" }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "blue", "value": null },
+              { "color": "green", "value": 1 }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": { "reduceOptions": { "calcs": ["lastNotNull"] }, "colorMode": "value", "graphMode": "area" }
+    },
+    {
+      "id": 2,
+      "type": "stat",
+      "title": "Busy vs Idle Workers",
+      "gridPos": { "x": 6, "y": 0, "w": 6, "h": 4 },
+      "datasource": { "type": "prometheus", "uid": "${datasource}" },
+      "targets": [
+        { "expr": "sim_workers_busy", "legendFormat": "Busy", "refId": "A" },
+        { "expr": "sim_workers_idle", "legendFormat": "Idle", "refId": "B" }
+      ],
+      "fieldConfig": { "defaults": { "unit": "short" }, "overrides": [] },
+      "options": { "reduceOptions": { "calcs": ["lastNotNull"] }, "colorMode": "value", "graphMode": "none" }
+    },
+    {
+      "id": 3,
+      "type": "stat",
+      "title": "Simulation Runs Status",
+      "gridPos": { "x": 12, "y": 0, "w": 6, "h": 4 },
+      "datasource": { "type": "prometheus", "uid": "${datasource}" },
+      "targets": [
+        { "expr": "sim_runs_completed_total", "legendFormat": "Completed", "refId": "A" },
+        { "expr": "sim_runs_rejected_total", "legendFormat": "Rejected", "refId": "B" },
+        { "expr": "sim_runs_failed_total", "legendFormat": "Failed", "refId": "C" }
+      ],
+      "fieldConfig": { "defaults": { "unit": "short" }, "overrides": [] },
+      "options": { "reduceOptions": { "calcs": ["lastNotNull"] }, "colorMode": "value", "graphMode": "none" }
+    },
+    {
+      "id": 4,
+      "type": "gauge",
+      "title": "VM Allocation Efficiency",
+      "gridPos": { "x": 18, "y": 0, "w": 6, "h": 4 },
+      "datasource": { "type": "prometheus", "uid": "${datasource}" },
+      "targets": [
+        { "expr": "avg(sim_vm_allocation_efficiency)", "legendFormat": "Placed / Requested", "refId": "A" }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "min": 0,
+          "max": 1,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "red", "value": null },
+              { "color": "yellow", "value": 0.7 },
+              { "color": "green", "value": 0.9 }
+            ]
+          }
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 5,
+      "type": "timeseries",
+      "title": "Event Throughput (Events/sec per Worker & Coordinator)",
+      "gridPos": { "x": 0, "y": 4, "w": 12, "h": 8 },
+      "datasource": { "type": "prometheus", "uid": "${datasource}" },
+      "targets": [
+        {
+          "expr": "sum(rate(sim_events_processed_total{job=\"sim-worker\",instance=~\"$worker\"}[1m])) by (instance)",
+          "legendFormat": "worker {{instance}}",
+          "refId": "A"
+        },
+        {
+          "expr": "sum(rate(sim_events_processed_total{job=\"sim-coordinator\"}[1m]))",
+          "legendFormat": "coordinator aggregate",
+          "refId": "B"
+        }
+      ],
+      "fieldConfig": { "defaults": { "unit": "ops" }, "overrides": [] },
+      "options": {
+        "legend": { "calcs": ["mean", "max", "last"], "displayMode": "table", "placement": "bottom" },
+        "tooltip": { "mode": "multi", "sort": "desc" }
+      }
+    },
+    {
+      "id": 6,
+      "type": "timeseries",
+      "title": "Events per Window & VM Rejections",
+      "gridPos": { "x": 12, "y": 4, "w": 12, "h": 8 },
+      "datasource": { "type": "prometheus", "uid": "${datasource}" },
+      "targets": [
+        { "expr": "sim_events_per_window", "legendFormat": "events/window (avg)", "refId": "A" },
+        { "expr": "sum(rate(sim_vm_rejections_total[1m]))", "legendFormat": "VM rejections/sec", "refId": "B" }
+      ],
+      "fieldConfig": { "defaults": { "unit": "short" }, "overrides": [] },
+      "options": {
+        "legend": { "calcs": ["mean", "max", "last"], "displayMode": "table", "placement": "bottom" },
+        "tooltip": { "mode": "multi", "sort": "desc" }
+      }
+    },
+    {
+      "id": 7,
+      "type": "timeseries",
+      "title": "Barrier Wait vs Worker Compute Latency (p50 / p95)",
+      "gridPos": { "x": 0, "y": 12, "w": 12, "h": 8 },
+      "datasource": { "type": "prometheus", "uid": "${datasource}" },
+      "targets": [
+        {
+          "expr": "histogram_quantile(0.95, sum(rate(sim_barrier_wait_seconds_bucket[1m])) by (le))",
+          "legendFormat": "barrier wait p95",
+          "refId": "A"
+        },
+        {
+          "expr": "histogram_quantile(0.95, sum(rate(sim_window_duration_seconds_bucket{instance=~\"$worker\"}[1m])) by (le))",
+          "legendFormat": "worker compute p95",
+          "refId": "B"
+        },
+        {
+          "expr": "histogram_quantile(0.50, sum(rate(sim_window_duration_seconds_bucket{instance=~\"$worker\"}[1m])) by (le))",
+          "legendFormat": "worker compute p50",
+          "refId": "C"
+        }
+      ],
+      "fieldConfig": { "defaults": { "unit": "s" }, "overrides": [] },
+      "options": {
+        "legend": { "calcs": ["mean", "max", "last"], "displayMode": "table", "placement": "bottom" },
+        "tooltip": { "mode": "multi", "sort": "desc" }
+      }
+    },
+    {
+      "id": 8,
+      "type": "timeseries",
+      "title": "Avg Barrier Wait vs Compute Time per Window",
+      "gridPos": { "x": 12, "y": 12, "w": 12, "h": 8 },
+      "datasource": { "type": "prometheus", "uid": "${datasource}" },
+      "targets": [
+        {
+          "expr": "sum(rate(sim_barrier_wait_seconds_sum[1m])) / (sum(rate(sim_barrier_wait_seconds_count[1m])) > 0)",
+          "legendFormat": "avg barrier round-trip",
+          "refId": "A"
+        },
+        {
+          "expr": "avg(rate(sim_window_duration_seconds_sum{instance=~\"$worker\"}[1m]) / (rate(sim_window_duration_seconds_count{instance=~\"$worker\"}[1m]) > 0))",
+          "legendFormat": "avg worker compute",
+          "refId": "B"
+        }
+      ],
+      "fieldConfig": { "defaults": { "unit": "s" }, "overrides": [] },
+      "options": {
+        "legend": { "calcs": ["mean", "max", "last"], "displayMode": "table", "placement": "bottom" },
+        "tooltip": { "mode": "multi", "sort": "desc" }
+      }
+    },
+    {
+      "id": 9,
+      "type": "timeseries",
+      "title": "Local Event Queue Depth & Clock Drift",
+      "gridPos": { "x": 0, "y": 20, "w": 12, "h": 8 },
+      "datasource": { "type": "prometheus", "uid": "${datasource}" },
+      "targets": [
+        {
+          "expr": "sim_event_queue_depth{instance=~\"$worker\"}",
+          "legendFormat": "queue depth ({{instance}})",
+          "refId": "A"
+        },
+        {
+          "expr": "sim_clock_drift{instance=~\"$worker\"}",
+          "legendFormat": "clock drift s ({{instance}})",
+          "refId": "B"
+        }
+      ],
+      "fieldConfig": { "defaults": { "unit": "short" }, "overrides": [] },
+      "options": {
+        "legend": { "calcs": ["mean", "max", "last"], "displayMode": "table", "placement": "bottom" },
+        "tooltip": { "mode": "multi", "sort": "desc" }
+      }
+    },
+    {
+      "id": 10,
+      "type": "timeseries",
+      "title": "Checkpoint Duration (p95) & Recovery Attempts",
+      "gridPos": { "x": 12, "y": 20, "w": 12, "h": 8 },
+      "datasource": { "type": "prometheus", "uid": "${datasource}" },
+      "targets": [
+        {
+          "expr": "histogram_quantile(0.95, sum(rate(sim_checkpoint_duration_seconds_bucket[1m])) by (le, job))",
+          "legendFormat": "checkpoint p95 ({{job}})",
+          "refId": "A"
+        },
+        {
+          "expr": "sim_recovery_attempts_total",
+          "legendFormat": "recovery attempts total",
+          "refId": "B"
+        }
+      ],
+      "fieldConfig": { "defaults": { "unit": "s" }, "overrides": [] },
+      "options": {
+        "legend": { "calcs": ["mean", "max", "last"], "displayMode": "table", "placement": "bottom" },
+        "tooltip": { "mode": "multi", "sort": "desc" }
+      }
+    }
+  ]
+}

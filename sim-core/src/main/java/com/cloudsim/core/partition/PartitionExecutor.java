@@ -147,8 +147,28 @@ public final class PartitionExecutor {
         return partitionId;
     }
 
+    public boolean ownsBroker() {
+        return ownsBroker;
+    }
+
     public SimClock clock() {
         return clock;
+    }
+
+    public int localQueueSize() {
+        return localQueue.size();
+    }
+
+    public int requestedVmCount() {
+        return brokerVms.size();
+    }
+
+    public int placedVmCount() {
+        return placedVms;
+    }
+
+    public int rejectedVmCount() {
+        return rejectedVms;
     }
 
     public boolean hasNextLocalEvent() {

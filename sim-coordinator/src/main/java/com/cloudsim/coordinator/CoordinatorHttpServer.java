@@ -92,21 +92,11 @@ public final class CoordinatorHttpServer implements AutoCloseable {
     }
 
     private void handleMetrics(HttpExchange ex) throws IOException {
-        CoordinatorGrpcService.MetricsSnapshot m = service.metricsSnapshot();
-        StringBuilder sb = new StringBuilder(512);
-        appendGauge(sb, "sim_workers_demand", "Total worker pods demanded (busy + pending + recovering)", m.workersDemand());
-        appendGauge(sb, "sim_workers_connected", "Total connected worker pods", m.workersConnected());
-        appendGauge(sb, "sim_workers_idle", "Connected idle worker pods", m.workersIdle());
-        appendGauge(sb, "sim_workers_busy", "Connected busy worker pods", m.workersBusy());
-        appendGauge(sb, "sim_runs_pending", "Pending simulation runs in queue", m.pendingRuns());
-        appendGauge(sb, "sim_runs_recovering", "Simulation runs currently recovering", m.recoveringRuns());
-        appendCounter(sb, "sim_runs_completed_total", "Completed simulation runs", m.completedRunsTotal());
-        appendCounter(sb, "sim_runs_failed_total", "Failed simulation runs", m.failedRunsTotal());
-        appendCounter(sb, "sim_runs_rejected_total", "Rejected simulation runs", m.rejectedRunsTotal());
-        appendCounter(sb, "sim_recovery_attempts_total", "Total worker crash recovery attempts", m.recoveryAttemptsTotal());
-        appendCounter(sb, "sim_windows_completed_total", "Total time windows completed across runs", m.windowsCompletedTotal());
-        appendGauge(sb, "sim_events_per_window", "Average simulation events executed per barrier window", m.eventsPerWindowAvg());
-        writeResponse(ex, 200, "text/plain; version=0.0.4; charset=utf-8", sb.toString());
+        writeResponse(
+                ex,
+                200,
+                "text/plain; version=0.0.4; charset=utf-8",
+                service.scrapePrometheusMetrics());
     }
 
     private void handleRuns(HttpExchange ex) throws IOException {
@@ -219,24 +209,6 @@ public final class CoordinatorHttpServer implements AutoCloseable {
         }
         json.append('}');
         writeResponse(ex, 200, "application/json", json.toString());
-    }
-
-    private static void appendGauge(StringBuilder sb, String name, String help, double val) {
-        sb.append("# HELP ").append(name).append(' ').append(help).append('\n');
-        sb.append("# TYPE ").append(name).append(" gauge\n");
-        sb.append(name).append(' ').append(String.format(Locale.ROOT, "%.4f", val)).append('\n');
-    }
-
-    private static void appendGauge(StringBuilder sb, String name, String help, long val) {
-        sb.append("# HELP ").append(name).append(' ').append(help).append('\n');
-        sb.append("# TYPE ").append(name).append(" gauge\n");
-        sb.append(name).append(' ').append(val).append('\n');
-    }
-
-    private static void appendCounter(StringBuilder sb, String name, String help, long val) {
-        sb.append("# HELP ").append(name).append(' ').append(help).append('\n');
-        sb.append("# TYPE ").append(name).append(" counter\n");
-        sb.append(name).append(' ').append(val).append('\n');
     }
 
     private static Map<String, String> parseFlatJson(String body) {

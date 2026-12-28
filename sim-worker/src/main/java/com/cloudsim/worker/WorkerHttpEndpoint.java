@@ -11,22 +11,34 @@ import java.util.Objects;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.BooleanSupplier;
+import java.util.function.Supplier;
 
 /**
  * Lightweight HTTP endpoint for Kubernetes liveness ({@code /healthz}), readiness
- * ({@code /readyz}), and preStop graceful drain ({@code /drain}).
+ * ({@code /readyz}), preStop graceful drain ({@code /drain}), and Prometheus ({@code /metrics}).
  */
 public final class WorkerHttpEndpoint implements AutoCloseable {
 
     private final HttpServer server;
     private final BooleanSupplier readinessCheck;
     private final Runnable drainAction;
+    private final Supplier<String> metricsSupplier;
     private final AtomicBoolean draining = new AtomicBoolean(false);
 
     public WorkerHttpEndpoint(int port, BooleanSupplier readinessCheck, Runnable drainAction)
             throws IOException {
+        this(port, readinessCheck, drainAction, () -> "");
+    }
+
+    public WorkerHttpEndpoint(
+            int port,
+            BooleanSupplier readinessCheck,
+            Runnable drainAction,
+            Supplier<String> metricsSupplier)
+            throws IOException {
         this.readinessCheck = Objects.requireNonNull(readinessCheck, "readinessCheck must not be null");
         this.drainAction = Objects.requireNonNull(drainAction, "drainAction must not be null");
+        this.metricsSupplier = Objects.requireNonNull(metricsSupplier, "metricsSupplier must not be null");
         this.server = HttpServer.create(new InetSocketAddress(port), 0);
         this.server.setExecutor(Executors.newCachedThreadPool(r -> {
             Thread t = new Thread(r, "worker-http");
@@ -36,6 +48,7 @@ public final class WorkerHttpEndpoint implements AutoCloseable {
         this.server.createContext("/healthz", this::handleHealthz);
         this.server.createContext("/readyz", this::handleReadyz);
         this.server.createContext("/drain", this::handleDrain);
+        this.server.createContext("/metrics", this::handleMetrics);
     }
 
     public void start() {
@@ -63,6 +76,15 @@ public final class WorkerHttpEndpoint implements AutoCloseable {
         draining.set(true);
         drainAction.run();
         writeJson(ex, 200, "{\"status\":\"drained\"}");
+    }
+
+    private void handleMetrics(HttpExchange ex) throws IOException {
+        byte[] bytes = metricsSupplier.get().getBytes(StandardCharsets.UTF_8);
+        ex.getResponseHeaders().set("Content-Type", "text/plain; version=0.0.4; charset=utf-8");
+        ex.sendResponseHeaders(200, bytes.length);
+        try (OutputStream out = ex.getResponseBody()) {
+            out.write(bytes);
+        }
     }
 
     private static void writeJson(HttpExchange ex, int status, String json) throws IOException {

@@ -1,0 +1,15 @@
+groups:
+  - name: cloudsim_simulation_rules
+    interval: 15s
+    rules:
+      - record: cloudsim:sim_events_processed:rate1m
+        expr: sum(rate(sim_events_processed_total[1m])) by (job)
+
+      - record: cloudsim:sim_window_duration_seconds:p95
+        expr: histogram_quantile(0.95, sum(rate(sim_window_duration_seconds_bucket[1m])) by (le))
+
+      - record: cloudsim:sim_barrier_wait_seconds:p95
+        expr: histogram_quantile(0.95, sum(rate(sim_barrier_wait_seconds_bucket[1m])) by (le))
+
+      - record: cloudsim:sim_checkpoint_duration_seconds:p95
+        expr: histogram_quantile(0.95, sum(rate(sim_checkpoint_duration_seconds_bucket[1m])) by (le, job))

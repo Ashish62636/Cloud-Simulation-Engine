@@ -71,8 +71,7 @@ public final class CoordinatorGrpcService
     private final AtomicLong failedRunsTotal = new AtomicLong();
     private final AtomicLong rejectedRunsTotal = new AtomicLong();
     private final AtomicLong recoveryAttemptsTotal = new AtomicLong();
-    private final AtomicLong windowsCompletedTotal = new AtomicLong();
-    private final AtomicLong eventsProcessedTotal = new AtomicLong();
+    private final CoordinatorMetrics metrics = new CoordinatorMetrics();
 
     public CoordinatorGrpcService() {
         this(new InMemoryRunQueueStore(), null, DEFAULT_MAX_WORKER_REPLICAS, DEFAULT_HEARTBEAT_TIMEOUT_MS);
@@ -90,6 +89,7 @@ public final class CoordinatorGrpcService
         }
         this.maxWorkerReplicas = maxWorkerReplicas;
         this.heartbeatTimeoutMs = heartbeatTimeoutMs;
+        this.metrics.bindSnapshot(this::metricsSnapshot);
         this.heartbeatMonitor = heartbeatTimeoutMs > 0
                 ? Executors.newSingleThreadScheduledExecutor(r -> {
                     Thread t = new Thread(r, "coordinator-hb-monitor");
@@ -162,6 +162,14 @@ public final class CoordinatorGrpcService
         return queueStore.findRun(runId);
     }
 
+    public CoordinatorMetrics metrics() {
+        return metrics;
+    }
+
+    public String scrapePrometheusMetrics() {
+        return metrics.scrape();
+    }
+
     public MetricsSnapshot metricsSnapshot() {
         synchronized (poolLock) {
             int connected = allConnectedWorkers.size();
@@ -176,8 +184,8 @@ public final class CoordinatorGrpcService
             int pending = queueStore.pendingRunCount();
             int recovering = recoveringRuns.size();
             int demand = workersDemand();
-            long wins = windowsCompletedTotal.get();
-            long evs = eventsProcessedTotal.get();
+            long wins = metrics.windowsCompletedCount();
+            long evs = metrics.eventsProcessedCount();
             double avgEvents = wins == 0L ? 0.0 : (double) evs / wins;
             return new MetricsSnapshot(
                     connected,
@@ -405,7 +413,7 @@ public final class CoordinatorGrpcService
 
         List<WorkerChannel> workerViews = List.of(state.slots);
         BarrierRunSession session = new BarrierRunSession(
-                req, workerViews, checkpointStore, state.attemptId, restored);
+                req, workerViews, checkpointStore, state.attemptId, restored, metrics);
         for (GrpcWorkerChannel w : state.slots) {
             w.activeSession = session;
         }
@@ -420,8 +428,6 @@ public final class CoordinatorGrpcService
         RunRequest req = state.request;
         try {
             SimulationStats stats = session.executeBlocking();
-            windowsCompletedTotal.addAndGet(session.totalWindowsExecuted());
-            eventsProcessedTotal.addAndGet(session.totalEventsProcessedInSession());
             completedRunsTotal.incrementAndGet();
             queueStore.updateStatus(
                     req.runId(), RunStatus.COMPLETED, state.recoveryAttempts, null, stats);
@@ -444,8 +450,6 @@ public final class CoordinatorGrpcService
             }
             state.resultFuture.complete(stats);
         } catch (Throwable ex) {
-            windowsCompletedTotal.addAndGet(session.totalWindowsExecuted());
-            eventsProcessedTotal.addAndGet(session.totalEventsProcessedInSession());
             session.fail(ex);
 
             boolean canRecover;

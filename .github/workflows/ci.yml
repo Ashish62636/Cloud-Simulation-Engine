@@ -165,7 +165,7 @@ jobs:
           echo "Chaos sig   =${CHAOS_SIG}"
           test "${KILLED}" = "true"
           test "${CHAOS_SIG}" = "${BASELINE_SIG}"
-          curl -sf http://localhost:8080/metrics | grep -E "sim_(runs_completed_total|recovery_attempts_total|workers_demand|events_per_window)"
+          curl -sf http://localhost:8080/metrics | grep -E "sim_(runs_completed_total|recovery_attempts_total|workers_demand|events_per_window|barrier_wait_seconds_bucket|checkpoint_duration_seconds_bucket)"
 
       - name: Dump cluster logs on failure
         if: failure()

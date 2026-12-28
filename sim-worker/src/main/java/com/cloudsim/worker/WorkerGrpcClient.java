@@ -63,10 +63,21 @@ public final class WorkerGrpcClient implements AutoCloseable {
             CheckpointStore checkpointStore,
             long heartbeatIntervalMs,
             Consumer<Boolean> busyStateListener) {
+        this(workerPodId, channel, ownsChannel, checkpointStore, heartbeatIntervalMs, busyStateListener, null);
+    }
+
+    public WorkerGrpcClient(
+            String workerPodId,
+            ManagedChannel channel,
+            boolean ownsChannel,
+            CheckpointStore checkpointStore,
+            long heartbeatIntervalMs,
+            Consumer<Boolean> busyStateListener,
+            WorkerMetrics metrics) {
         this.workerPodId = Objects.requireNonNull(workerPodId, "workerPodId must not be null");
         this.channel = Objects.requireNonNull(channel, "channel must not be null");
         this.ownsChannel = ownsChannel;
-        this.session = new PartitionWorkerSession(checkpointStore);
+        this.session = new PartitionWorkerSession(checkpointStore, metrics);
         this.heartbeatIntervalMs = heartbeatIntervalMs;
         this.busyStateListener = busyStateListener;
         this.dispatchExecutor = Executors.newSingleThreadExecutor(r -> {
