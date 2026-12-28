@@ -9,9 +9,9 @@ The `sim-bench` module provides an automated distributed benchmark harness (`Dis
 | Tier | Cloudlets | Hosts | VMs | Target Scale | Default Lookahead (`us`) | Mean Inter-Arrival (`us`) | Recommended Environment |
 |---|---:|---:|---:|---|---:|---:|---|
 | `SMOKE` | 1,000 | 8 | 16 | ~4K events | 50,000 | 4,000 | Local Maven tests / PR CI |
-| `SMALL` | 250,000 | 16 | 32 | ~1M events | 50,000 | 200 | GitHub Actions (`workflow_dispatch`) / Workstation |
-| `MEDIUM` | 2,500,000 | 32 | 64 | ~10M events | 50,000 | 20 | GitHub Actions (`workflow_dispatch`) / Cloud VM |
-| `LARGE` | 25,000,000 | 64 | 128 | ~100M events | 100,000 | 5 | Multi-core Cloud VM (e.g., 4–8+ dedicated cores) |
+| `SMALL` | 250,000 | 16 | 32 | ~1M events | 100,000 | 1,000 | GitHub Actions (`workflow_dispatch`) / Workstation |
+| `MEDIUM` | 2,500,000 | 32 | 64 | ~10M events | 250,000 | 400 | GitHub Actions (`workflow_dispatch`) / Cloud VM |
+| `LARGE` | 25,000,000 | 64 | 128 | ~100M events | 500,000 | 150 | Multi-core Cloud VM (e.g., 4–8+ dedicated cores) |
 
 > `captureFullEventLog` is always `false` during scaling benchmarks to avoid unbounded debug event list growth at 1M–100M scale. Determinism is still enforced via commutative event-set digests (`eventCount`, `eventHashXor`, `eventHashSum`) and final entity-state digests (`entityCount`, `stateHashXor`, `stateHashSum`).
 
