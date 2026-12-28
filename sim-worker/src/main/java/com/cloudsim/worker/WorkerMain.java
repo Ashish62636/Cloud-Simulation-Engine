@@ -77,6 +77,7 @@ public final class WorkerMain {
 
             while (!draining.get()) {
                 ManagedChannel channel = ManagedChannelBuilder.forAddress(host, port)
+                        .maxInboundMessageSize(64 * 1024 * 1024)
                         .usePlaintext()
                         .build();
                 try (WorkerGrpcClient client = new WorkerGrpcClient(

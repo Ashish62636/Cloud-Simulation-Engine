@@ -11,14 +11,14 @@ public enum WorkloadTier {
     /** Fast verification tier (~4K events) safe for local Maven tests. */
     SMOKE(1_000, 8, 16, 50_000L, 4_000L),
 
-    /** Target ~1M discrete events (default local/CI benchmark tier). */
-    SMALL(250_000, 16, 32, 50_000L, 200L),
+    /** Target ~1M discrete events with stable utilization (rho < 0.3). */
+    SMALL(250_000, 16, 32, 100_000L, 1_000L),
 
-    /** Target ~10M discrete events (recommended for CI workflow_dispatch runners). */
-    MEDIUM(2_500_000, 32, 64, 50_000L, 20L),
+    /** Target ~10M discrete events with stable utilization (rho < 0.3). */
+    MEDIUM(2_500_000, 32, 64, 250_000L, 400L),
 
-    /** Target ~100M discrete events (recommended for multi-core cloud VMs). */
-    LARGE(25_000_000, 64, 128, 100_000L, 5L);
+    /** Target ~100M discrete events with stable utilization (rho < 0.4). */
+    LARGE(25_000_000, 64, 128, 500_000L, 150L);
 
     private final int cloudlets;
     private final int hosts;
@@ -45,14 +45,14 @@ public enum WorkloadTier {
     public WorkloadSpec toWorkloadSpec() {
         return new WorkloadSpec(
                 hosts,
-                new ResourceCapacity(8000L, 8, 16384L, 4000L, 100_000L),
+                new ResourceCapacity(16_000L, 8, 16384L, 4000L, 100_000L),
                 vms,
-                new ResourceCapacity(2000L, 2, 2048L, 500L, 5000L),
+                new ResourceCapacity(4_000L, 2, 2048L, 500L, 5000L),
                 cloudlets,
                 0L,
                 meanInterArrivalUs,
-                100L,
-                500L,
+                10L,
+                50L,
                 1
         );
     }

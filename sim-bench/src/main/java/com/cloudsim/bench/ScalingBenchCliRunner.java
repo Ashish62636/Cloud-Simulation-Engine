@@ -18,7 +18,7 @@ public final class ScalingBenchCliRunner {
         WorkloadTier tier = WorkloadTier.SMALL;
         long seed = 42L;
         List<Integer> workers = new ArrayList<>(List.of(1, 2, 4, 8));
-        List<Long> latencies = List.of(10_000L, 25_000L, 50_000L, 100_000L);
+        List<Long> latencies = List.of(25_000L, 50_000L, 100_000L, 250_000L);
         Path markdownOut = null;
         Path csvOut = null;
 

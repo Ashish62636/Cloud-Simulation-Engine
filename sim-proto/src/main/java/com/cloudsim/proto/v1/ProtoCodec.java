@@ -2,6 +2,7 @@ package com.cloudsim.proto.v1;
 
 import com.cloudsim.core.Event;
 import com.cloudsim.core.EventType;
+import com.cloudsim.core.PartitionRouter;
 import com.cloudsim.core.RunConfig;
 import com.cloudsim.core.model.ResourceCapacity;
 import com.cloudsim.core.partition.PartitionSummaryData;
@@ -13,6 +14,7 @@ import com.cloudsim.core.partition.ScenarioSpec.HostInit;
 import com.cloudsim.core.partition.ScenarioSpec.VmInit;
 import com.cloudsim.core.scheduler.CloudletSchedulerType;
 import com.cloudsim.core.scheduler.VmAllocationPolicyType;
+import com.cloudsim.core.workload.WorkloadGenerator.WorkloadSpec;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -155,6 +157,12 @@ public final class ProtoCodec {
                 .setVmAllocationPolicy(vmPolicy.name())
                 .setCloudletScheduler(cloudletScheduler.name());
 
+        WorkloadSpec workload = scenario.workloadSpec();
+        if (workload != null) {
+            builder.setWorkloadSpec(toProto(workload));
+            return builder.build();
+        }
+
         for (HostInit h : scenario.hosts()) {
             builder.addHosts(HostInitProto.newBuilder()
                     .setId(h.id())
@@ -183,6 +191,13 @@ public final class ProtoCodec {
     }
 
     public static ScenarioSpec scenarioFromAssign(AssignPartition msg) {
+        if (msg.hasWorkloadSpec()) {
+            WorkloadSpec spec = fromProto(msg.getWorkloadSpec());
+            if (msg.getWorkerCount() >= 2 && msg.getPartitionId() != PartitionRouter.partitionForBroker()) {
+                return ScenarioSpec.hostsOnlyFromWorkload(msg.getRunSeed(), spec);
+            }
+            return ScenarioSpec.fromWorkload(msg.getRunSeed(), spec);
+        }
         List<HostInit> hosts = new ArrayList<>(msg.getHostsCount());
         for (HostInitProto h : msg.getHostsList()) {
             hosts.add(new HostInit(h.getId(), h.getName(), fromProto(h.getCapacity())));
@@ -197,6 +212,36 @@ public final class ProtoCodec {
                     c.getId(), c.getName(), c.getLengthMi(), c.getRequiredPes(), c.getSubmitAtUs()));
         }
         return new ScenarioSpec(hosts, vms, cloudlets);
+    }
+
+    public static WorkloadSpecProto toProto(WorkloadSpec spec) {
+        return WorkloadSpecProto.newBuilder()
+                .setHostCount(spec.hostCount())
+                .setHostCapacity(toProto(spec.hostCapacity()))
+                .setVmCount(spec.vmCount())
+                .setVmCapacity(toProto(spec.vmCapacity()))
+                .setCloudletCount(spec.cloudletCount())
+                .setFirstCloudletAtUs(spec.firstCloudletAtUs())
+                .setMeanInterArrivalUs(spec.meanInterArrivalUs())
+                .setMinCloudletLengthMi(spec.minCloudletLengthMi())
+                .setMaxCloudletLengthMi(spec.maxCloudletLengthMi())
+                .setCloudletPes(spec.cloudletPes())
+                .build();
+    }
+
+    public static WorkloadSpec fromProto(WorkloadSpecProto proto) {
+        return new WorkloadSpec(
+                proto.getHostCount(),
+                fromProto(proto.getHostCapacity()),
+                proto.getVmCount(),
+                fromProto(proto.getVmCapacity()),
+                proto.getCloudletCount(),
+                proto.getFirstCloudletAtUs(),
+                proto.getMeanInterArrivalUs(),
+                proto.getMinCloudletLengthMi(),
+                proto.getMaxCloudletLengthMi(),
+                proto.getCloudletPes()
+        );
     }
 
     public static RunConfig runConfigFromAssign(AssignPartition msg) {

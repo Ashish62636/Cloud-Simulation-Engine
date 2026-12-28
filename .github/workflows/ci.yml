@@ -213,7 +213,7 @@ jobs:
             com.cloudsim.bench.ScalingBenchCliRunner \
             --tier "${{ inputs.benchmark_tier }}" \
             --workers 1,2,4,8 \
-            --latencies 10000,25000,50000,100000 \
+            --latencies 25000,50000,100000,250000 \
             --out benchmark-report.md \
             --csv benchmark-results.csv
           cat benchmark-report.md >> "${GITHUB_STEP_SUMMARY}"
