@@ -10,7 +10,7 @@ import com.cloudsim.core.engine.SimulationStats;
 import com.cloudsim.core.partition.ScenarioSpec;
 import com.cloudsim.core.scheduler.BestFitVmAllocationPolicy;
 import com.cloudsim.core.scheduler.CloudletSchedulerType;
-import com.cloudsim.core.scheduler.FirstFitCloudletScheduler;
+import com.cloudsim.core.scheduler.RoundRobinCloudletScheduler;
 import com.cloudsim.core.scheduler.VmAllocationPolicyType;
 import com.cloudsim.core.workload.WorkloadGenerator;
 import com.cloudsim.core.workload.WorkloadGenerator.WorkloadSpec;
@@ -99,7 +99,7 @@ public final class DistributedScalingBenchmark {
         SimulationEngine engine = new SimulationEngine(
                 config,
                 new BestFitVmAllocationPolicy(),
-                new FirstFitCloudletScheduler());
+                new RoundRobinCloudletScheduler());
         WorkloadGenerator.populate(engine, spec);
         long startNs = System.nanoTime();
         SimulationStats stats = engine.run();
@@ -123,7 +123,7 @@ public final class DistributedScalingBenchmark {
                 distConfig,
                 scenario,
                 VmAllocationPolicyType.BEST_FIT,
-                CloudletSchedulerType.FIRST_FIT,
+                CloudletSchedulerType.ROUND_ROBIN,
                 120_000L,
                 0L,
                 0

@@ -11,14 +11,14 @@ public enum WorkloadTier {
     /** Fast verification tier (~4K events) safe for local Maven tests. */
     SMOKE(1_000, 8, 16, 50_000L, 4_000L),
 
-    /** Target ~1M discrete events with stable utilization (rho < 0.3). */
-    SMALL(250_000, 16, 32, 100_000L, 1_000L),
+    /** Target ~1M discrete events with balanced Round-Robin VM load (rho ~ 0.47). */
+    SMALL(250_000, 16, 32, 100_000L, 500L),
 
-    /** Target ~10M discrete events with stable utilization (rho < 0.3). */
-    MEDIUM(2_500_000, 32, 64, 250_000L, 400L),
+    /** Target ~10M discrete events with balanced Round-Robin VM load (rho ~ 0.47). */
+    MEDIUM(2_500_000, 32, 64, 250_000L, 250L),
 
-    /** Target ~100M discrete events with stable utilization (rho < 0.4). */
-    LARGE(25_000_000, 64, 128, 500_000L, 150L);
+    /** Target ~100M discrete events with balanced Round-Robin VM load (rho ~ 0.49). */
+    LARGE(25_000_000, 64, 128, 500_000L, 60L);
 
     private final int cloudlets;
     private final int hosts;
