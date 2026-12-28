@@ -17,13 +17,18 @@ import java.util.SplittableRandom;
 public record ScenarioSpec(
         List<HostInit> hosts,
         List<VmInit> vms,
-        List<CloudletInit> cloudlets
+        List<CloudletInit> cloudlets,
+        WorkloadSpec workloadSpec
 ) {
 
     public ScenarioSpec {
         hosts = List.copyOf(Objects.requireNonNull(hosts, "hosts must not be null"));
         vms = List.copyOf(Objects.requireNonNull(vms, "vms must not be null"));
         cloudlets = List.copyOf(Objects.requireNonNull(cloudlets, "cloudlets must not be null"));
+    }
+
+    public ScenarioSpec(List<HostInit> hosts, List<VmInit> vms, List<CloudletInit> cloudlets) {
+        this(hosts, vms, cloudlets, null);
     }
 
     public record HostInit(long id, String name, ResourceCapacity capacity) {
@@ -70,7 +75,22 @@ public record ScenarioSpec(
             cloudlets.add(new CloudletInit(id, name, lengthMi, spec.cloudletPes(), currentArrivalUs));
         }
 
-        return new ScenarioSpec(hosts, vms, cloudlets);
+        return new ScenarioSpec(hosts, vms, cloudlets, spec);
+    }
+
+    /**
+     * Builds only the host subset of a {@link WorkloadSpec}, avoiding allocating millions of
+     * Broker cloudlet records on host-only worker partitions.
+     */
+    public static ScenarioSpec hostsOnlyFromWorkload(long runSeed, WorkloadSpec spec) {
+        EntityRegistry registry = new EntityRegistry();
+        List<HostInit> hosts = new ArrayList<>(spec.hostCount());
+        for (int i = 0; i < spec.hostCount(); i++) {
+            String name = "host-" + i;
+            long id = registry.register(name);
+            hosts.add(new HostInit(id, name, spec.hostCapacity()));
+        }
+        return new ScenarioSpec(hosts, List.of(), List.of(), spec);
     }
 
     public long totalHostMips() {

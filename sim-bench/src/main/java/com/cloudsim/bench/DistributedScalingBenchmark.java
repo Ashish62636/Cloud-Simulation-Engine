@@ -135,6 +135,7 @@ public final class DistributedScalingBenchmark {
             server.start();
             for (int i = 0; i < workerCount; i++) {
                 ManagedChannel ch = ManagedChannelBuilder.forAddress("localhost", server.port())
+                        .maxInboundMessageSize(64 * 1024 * 1024)
                         .usePlaintext()
                         .build();
                 WorkerGrpcClient w = new WorkerGrpcClient(

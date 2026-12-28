@@ -32,6 +32,7 @@ public final class CoordinatorGrpcServer implements AutoCloseable {
         this.service = new CoordinatorGrpcService(
                 queueStore, checkpointStore, maxWorkerReplicas, heartbeatTimeoutMs);
         this.server = ServerBuilder.forPort(port)
+                .maxInboundMessageSize(64 * 1024 * 1024)
                 .addService(service)
                 .build();
     }
