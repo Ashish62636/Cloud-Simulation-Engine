@@ -2,7 +2,7 @@
 
 A deterministic, distributed discrete-event simulator for cloud workloads (**Hosts**, **VMs**, and **Cloudlets**) written in **Java 21**, designed to run identically from single-node baselines (`N = 1`) up to distributed worker clusters (`N = 2, 4, 8`) on Kubernetes with Prometheus/Grafana observability.
 
-> **Current Status:** **Phases 1–3** are complete on `main` (verified end-to-end with Kind + KEDA pod-kill chaos CI), and **Phase 4A (Observability & Dashboards)** is implemented on `phase-4/observability` with `49/49` Maven tests passing (`Micrometer PrometheusMeterRegistry`, Prometheus scrape + recording rules, and Grafana overview dashboard). Next up: **Phase 4B (Scaling Benchmarks)** and **Phase 4C (Control Plane SSE + Web UI)**. See [docs/architecture.md](docs/architecture.md) for the full technical specification.
+> **Current Status:** **Phases 1–3** and **Phase 4A–4B** are implemented (`50/50` Maven tests passing across all modules; **Part 4B** adds distributed scaling sweeps, Amdahl analysis, lookahead sensitivity, and on-demand CI benchmarks at [docs/benchmarks.md](docs/benchmarks.md)). Remaining: **Phase 4C (Control Plane SSE + Figma & Next.js Web UI)**. See [docs/architecture.md](docs/architecture.md) for the full technical specification.
 
 ---
 
@@ -37,7 +37,8 @@ A deterministic, distributed discrete-event simulator for cloud workloads (**Hos
 │       │   └── cloudsim-overview.json  # 10-panel DES throughput, barrier, drift & checkpoint dashboard
 │       └── provisioning/           # Datasource & dashboard provisioning YAML configs
 ├── docs/
-│   └── architecture.md      # System architecture, protocols, and determinism invariants
+│   ├── architecture.md      # System architecture, protocols, and determinism invariants
+│   └── benchmarks.md        # Workload tiers (1M/10M/100M), Amdahl model & CLI/CI benchmark guide
 ├── sim-proto/               # cloudsim.engine.v1 .proto schemas, CheckpointStore/Codec, ProtoCodec
 ├── sim-core/                # Pure deterministic DES loop, partitioned executor, snapshots, schedulers
 ├── sim-worker/              # Pooled gRPC worker client, snapshot/restore, HTTP probes & pod-deletion-cost
@@ -157,6 +158,14 @@ Rather than jumping straight into distributed code, the engine design went throu
 **Verified test results (`mvn -B clean test` — `49/49` tests passing):**
 - `sim-core` (26 tests), `sim-proto` (2 tests), `sim-worker` (5 tests including `WorkerMetricsTest`), `sim-coordinator` (16 tests including `ObservabilityArtifactsTest` validating schema/grid bounds/`histogram_quantile` grouping and `Phase3ChaosRecoveryTest` verifying coordinator histogram buckets and zero `run_id` cardinality leaks).
 
+### Stage 8 — Phase 4B: Distributed Scaling Benchmarks & Lookahead Sensitivity
+**What was built:**
+- **Distributed benchmark harness (`sim-bench`):** Added [WorkloadTier.java](sim-bench/src/main/java/com/cloudsim/bench/WorkloadTier.java) (`SMOKE`, `SMALL` ~1M events, `MEDIUM` ~10M events, `LARGE` ~100M events with dense arrival rates so barrier windows batch concurrent events), [DistributedScalingBenchmark.java](sim-bench/src/main/java/com/cloudsim/bench/DistributedScalingBenchmark.java) (comparing `SimulationEngine` single-node baselines against distributed `N = 1, 2, 4, 8` gRPC workers while asserting core signature equivalence on every run), [BenchmarkReportFormatter.java](sim-bench/src/main/java/com/cloudsim/bench/BenchmarkReportFormatter.java) (Markdown tables, empirical Amdahl serial fraction $s$ calculation, CSV export, and Mermaid `xychart-beta` charts), and [ScalingBenchCliRunner.java](sim-bench/src/main/java/com/cloudsim/bench/ScalingBenchCliRunner.java).
+- **Documentation & on-demand CI (`docs/benchmarks.md`, `.github/workflows/ci.yml`):** Documented benchmark methodology and CLI/CI usage, and added an optional `workflow_dispatch` `scaling-benchmark` CI job (`benchmark_tier`: `SMOKE` / `SMALL` / `MEDIUM`) publishing Markdown summaries and CSV artifacts via `actions/upload-artifact@v7`.
+
+**Verified test results (`mvn -B test` — `50/50` tests passing):**
+- `sim-core` (26), `sim-proto` (2), `sim-worker` (5), `sim-coordinator` (16), `sim-bench` (1 — `ScalingBenchmarkTest` verifying `N = 1, 2, 4` equivalence and confirming larger lookahead `100,000 us` vs `10,000 us` reduced windows from `6,871` to `1,802` at identical `4,048` events and matching digest).
+
 ---
 
 ## Quickstart
@@ -200,5 +209,5 @@ git push -u origin <type>/<short-name>
 - [x] **Phase 3:** Kubernetes manifests, Redis queue + KEDA `sim_workers_demand` scaling, atomic versioned checkpointing, coordinator/worker crash recovery & `Kind` chaos CI job
 - [ ] **Phase 4:** *(In progress — Part-wise)*
   - [x] **Part 4A:** Micrometer `PrometheusMeterRegistry` (`/metrics` on coordinator & workers), Prometheus scrape/recording rules, Grafana JSON dashboard (`cloudsim-overview.json`)
-  - [ ] **Part 4B:** `sim-bench` 1M/10M/100M distributed scaling & lookahead sensitivity benchmark report
+  - [x] **Part 4B:** `sim-bench` distributed scaling & lookahead sensitivity harness, `workflow_dispatch` CI runner, and [docs/benchmarks.md](docs/benchmarks.md)
   - [ ] **Part 4C:** Control Plane SSE + Figma & Next.js Web UI verified with Playwright
