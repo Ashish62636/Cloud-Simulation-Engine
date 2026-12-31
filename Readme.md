@@ -38,7 +38,8 @@ A deterministic, distributed discrete-event simulator for cloud workloads (**Hos
 │       └── provisioning/           # Datasource & dashboard provisioning YAML configs
 ├── docs/
 │   ├── architecture.md      # System architecture, protocols, and determinism invariants
-│   └── benchmarks.md        # Workload tiers (1M/10M/100M), Amdahl model & CLI/CI benchmark guide
+│   ├── benchmarks.md        # Workload tiers (1M/10M/100M), Amdahl model & CLI/CI benchmark guide
+│   └── benchmarks/          # Archived CI benchmark reports & CSV results (small-1m, medium-10m)
 ├── sim-proto/               # cloudsim.engine.v1 .proto schemas, CheckpointStore/Codec, ProtoCodec
 ├── sim-core/                # Pure deterministic DES loop, partitioned executor, snapshots, schedulers
 ├── sim-worker/              # Pooled gRPC worker client, snapshot/restore, HTTP probes & pod-deletion-cost
