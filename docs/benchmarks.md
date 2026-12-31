@@ -64,6 +64,10 @@ java -Xms256m -Xmx2g -XX:+UseG1GC \
 
 Measured via `CI` (`workflow_dispatch`, `-Xms512m -Xmx6g -XX:+UseG1GC`) with deterministic single-node signature verification enabled on every run (`matchesSingleNodeBaseline = true` across all 18 runs).
 
+Raw workflow artifacts are archived in:
+- **1M events (`SMALL`):** [benchmark-report.md](benchmarks/small-1m/benchmark-report.md) · [benchmark-results.csv](benchmarks/small-1m/benchmark-results.csv)
+- **10M events (`MEDIUM`):** [benchmark-report.md](benchmarks/medium-10m/benchmark-report.md) · [benchmark-results.csv](benchmarks/medium-10m/benchmark-results.csv)
+
 ### A. `SMALL` Tier (`250,000` Cloudlets / `1,000,096` Events)
 
 | Config | Workers (N) | Wall (ms) | Events | Windows | Events / Window | Barrier Share (%) | Throughput (ev/s) | Speedup | Efficiency | Baseline Match |
