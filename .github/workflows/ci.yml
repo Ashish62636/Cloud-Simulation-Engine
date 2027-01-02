@@ -250,7 +250,7 @@ jobs:
           cache-dependency-path: sim-ui/package-lock.json
 
       - name: Compile Java harness and copy dependencies
-        run: mvn -B -pl sim-coordinator -am test-compile dependency:copy-dependencies -DincludeScope=test
+        run: mvn -B -pl sim-coordinator -am -DskipTests package
 
       - name: Install UI dependencies, typecheck, and build Next.js app
         run: |
