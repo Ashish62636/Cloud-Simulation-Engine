@@ -169,14 +169,22 @@ Rather than jumping straight into distributed code, the engine design went throu
 - `sim-core` (26), `sim-proto` (2), `sim-worker` (5), `sim-coordinator` (16), `sim-bench` (1 — `ScalingBenchmarkTest` verifying `N = 1, 2, 4` equivalence and lookahead window reduction).
 - **CI `SMALL` (`1,000,096` events) & `MEDIUM` (`10,000,192` events):** All `18` `single-node` / `N = 1, 2, 4, 8` / lookahead (`25–250 ms`) runs matched single-node digests (`100%` equivalence), peaking at **`699k ev/s`** (`SMALL`, `50 ms` lookahead) and **`912k ev/s`** (`MEDIUM`, `100 ms` lookahead); full tables & Amdahl analysis are published in [docs/benchmarks.md](docs/benchmarks.md).
 
+### Stage 9 — Phase 4C: Coordinator SSE & Next.js Control Plane Web UI
+**What was built:**
+- **Coordinator REST & SSE extensions (`sim-coordinator`):** Added `GET /api/cluster` (active/idle worker pods, roles, deletion costs, demand breakdown), `GET /api/runs`, `GET /api/runs/{id}/events` (throttled `text/event-stream` window progress & terminal completion events), and `POST /api/runs/{id}/cancel` in [CoordinatorHttpServer.java](sim-coordinator/src/main/java/com/cloudsim/coordinator/CoordinatorHttpServer.java), [CoordinatorGrpcService.java](sim-coordinator/src/main/java/com/cloudsim/coordinator/CoordinatorGrpcService.java), and [BarrierRunSession.java](sim-coordinator/src/main/java/com/cloudsim/coordinator/BarrierRunSession.java).
+- **Control Plane Web UI (`sim-ui/`):** Built with Next.js App Router, TypeScript strict mode, Tailwind CSS v4 tokens, and self-hosted `IBM Plex Sans`/`IBM Plex Mono` (`next/font/local`): `/` (**Control plane** launcher, 8-slot worker demand gauge, live SSE barrier progress, `Workers` & `Recent runs`), `/benchmarks` (`5/5` parity table & archived `SMALL`/`MEDIUM` charts), and `/metrics` (live `sim_*` Prometheus scraper).
+- **Verification & CI (`ControlPlaneHttpSseTest`, Playwright `ui-verify`):** Added JUnit HTTP/SSE tests (`sim-coordinator` `18/18` passing) and 6 Playwright desktop (`1440×900`) & mobile (`375×812`) checks against a live coordinator + 4-worker loopback harness (`UiTestHarnessMain`), wired into [.github/workflows/ci.yml](.github/workflows/ci.yml).
+
 ---
 
 ## Quickstart
 
-Requires **JDK 21+** and **Maven 3.9+** (plus **Docker** for Phase 2 multi-container runs).
+Requires **JDK 21+**, **Maven 3.9+**, **Node.js 22+** (for `sim-ui/`), and optionally **Docker** for multi-container runs.
+
+### 1. Run Java Tests & CLI Benchmarks
 
 ```bash
-# Run all Phase 1 & Phase 2 unit, equivalence, fault, and property tests
+# Run all unit, determinism, equivalence, fault, HTTP/SSE, and benchmark tests
 mvn test
 
 # Run the Phase 1 CLI smoke benchmark with a capped heap
@@ -188,7 +196,49 @@ java -Xms256m -Xmx1g -XX:+UseG1GC \
 docker compose -f deploy/docker/docker-compose.yml up \
   --build --abort-on-container-exit --exit-code-from coordinator
 ```
-*(On Windows PowerShell, use `;` instead of `:` in `-cp`.)*
+
+### 2. Run the Control Plane Web UI Locally (`sim-ui/`, No Docker Required)
+
+**Terminal 1 — Package & start the lightweight local Coordinator + 4 Workers** (`8080` HTTP/SSE, `9090` gRPC):
+
+*Windows PowerShell:*
+```powershell
+mvn -B -pl sim-coordinator -am -DskipTests package
+$cp = "sim-coordinator/target/test-classes;sim-coordinator/target/classes;sim-worker/target/classes;sim-core/target/classes;sim-proto/target/classes;sim-coordinator/target/libs/*"
+java -Xmx512m -cp $cp com.cloudsim.coordinator.UiTestHarnessMain 8080 9090 4
+```
+
+*Linux / macOS:*
+```bash
+mvn -B -pl sim-coordinator -am -DskipTests package
+CP="sim-coordinator/target/test-classes:sim-coordinator/target/classes:sim-worker/target/classes:sim-core/target/classes:sim-proto/target/classes:sim-coordinator/target/libs/*"
+java -Xmx512m -cp "$CP" com.cloudsim.coordinator.UiTestHarnessMain 8080 9090 4
+```
+
+**Terminal 2 — Start the Next.js Web UI (`http://localhost:3000`):**
+
+*Windows PowerShell:*
+```powershell
+npm --prefix sim-ui install
+$env:COORDINATOR_URL = "http://127.0.0.1:8080"
+npm --prefix sim-ui run dev
+```
+
+*Linux / macOS:*
+```bash
+npm --prefix sim-ui install
+COORDINATOR_URL=http://127.0.0.1:8080 npm --prefix sim-ui run dev
+```
+
+Open **`http://localhost:3000`** in your browser (use port `3000` for the UI—port `9090` is raw gRPC HTTP/2). For fast interactive runs in the **New run** form, set **Lookahead (µs)** to `25000` or `50000`.
+
+### 3. Run Playwright UI Tests
+
+With Terminal 1 and Terminal 2 running:
+```bash
+cd sim-ui
+npx playwright test
+```
 
 ---
 
@@ -210,7 +260,7 @@ git push -u origin <type>/<short-name>
 - [x] **Phase 1:** Deterministic single-node DES core engine, schedulers, workload generator, 1M-event & 100-run determinism tests
 - [x] **Phase 2:** `sim-proto` gRPC/Protobuf schemas, `sim-coordinator` barrier loop & routing, `sim-worker` partition execution, Docker multi-stage (`jlink`) images, `N = 1, 2, 4, 8` equivalence & fault tests, Docker Compose CI smoke run
 - [x] **Phase 3:** Kubernetes manifests, Redis queue + KEDA `sim_workers_demand` scaling, atomic versioned checkpointing, coordinator/worker crash recovery & `Kind` chaos CI job
-- [ ] **Phase 4:** *(In progress — Part-wise)*
+- [x] **Phase 4:** *(Completed — Part-wise)*
   - [x] **Part 4A:** Micrometer `PrometheusMeterRegistry` (`/metrics` on coordinator & workers), Prometheus scrape/recording rules, Grafana JSON dashboard (`cloudsim-overview.json`)
   - [x] **Part 4B:** `sim-bench` distributed scaling & lookahead sensitivity harness, `workflow_dispatch` CI runner, and [docs/benchmarks.md](docs/benchmarks.md)
   - [x] **Part 4C:** Coordinator SSE/cluster/cancel HTTP endpoints + Figma design system + Next.js App Router Control Plane Web UI (`sim-ui/`) verified with Playwright (`1440×900` & `375×812`)
