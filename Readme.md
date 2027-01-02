@@ -2,7 +2,7 @@
 
 A deterministic, distributed discrete-event simulator for cloud workloads (**Hosts**, **VMs**, and **Cloudlets**) written in **Java 21**, designed to run identically from single-node baselines (`N = 1`) up to distributed worker clusters (`N = 2, 4, 8`) on Kubernetes with Prometheus/Grafana observability.
 
-> **Current Status:** **Phases 1–3** and **Phase 4A–4B** are implemented (`50/50` Maven tests passing across all modules; **Part 4B** adds distributed scaling sweeps, Amdahl analysis, lookahead sensitivity, and on-demand CI benchmarks at [docs/benchmarks.md](docs/benchmarks.md)). Remaining: **Phase 4C (Control Plane SSE + Figma & Next.js Web UI)**. See [docs/architecture.md](docs/architecture.md) for the full technical specification.
+> **Current Status:** **Phases 1–4 (Parts 4A, 4B, and 4C)** are implemented across all modules and verified in unit/integration tests and Playwright (`1440×900` & `375×812`). See [docs/architecture.md](docs/architecture.md) for the full technical specification and [docs/benchmarks.md](docs/benchmarks.md) for 1M/10M scaling results.
 
 ---
 
@@ -43,8 +43,9 @@ A deterministic, distributed discrete-event simulator for cloud workloads (**Hos
 ├── sim-proto/               # cloudsim.engine.v1 .proto schemas, CheckpointStore/Codec, ProtoCodec
 ├── sim-core/                # Pure deterministic DES loop, partitioned executor, snapshots, schedulers
 ├── sim-worker/              # Pooled gRPC worker client, snapshot/restore, HTTP probes & pod-deletion-cost
-├── sim-coordinator/         # Coordinator gRPC+HTTP server, RedisRunQueueStore, recovery loop, metrics
-└── sim-bench/               # Seeded workload CLI & scaling benchmark harness
+├── sim-coordinator/         # Coordinator gRPC+HTTP server, RedisRunQueueStore, recovery loop, metrics, SSE
+├── sim-bench/               # Seeded workload CLI & scaling benchmark harness
+└── sim-ui/                  # Next.js 15 App Router Control Plane, Benchmarks, Metrics & Playwright E2E
 ```
 
 ---
@@ -212,4 +213,4 @@ git push -u origin <type>/<short-name>
 - [ ] **Phase 4:** *(In progress — Part-wise)*
   - [x] **Part 4A:** Micrometer `PrometheusMeterRegistry` (`/metrics` on coordinator & workers), Prometheus scrape/recording rules, Grafana JSON dashboard (`cloudsim-overview.json`)
   - [x] **Part 4B:** `sim-bench` distributed scaling & lookahead sensitivity harness, `workflow_dispatch` CI runner, and [docs/benchmarks.md](docs/benchmarks.md)
-  - [ ] **Part 4C:** Control Plane SSE + Figma & Next.js Web UI verified with Playwright
+  - [x] **Part 4C:** Coordinator SSE/cluster/cancel HTTP endpoints + Figma design system + Next.js App Router Control Plane Web UI (`sim-ui/`) verified with Playwright (`1440×900` & `375×812`)

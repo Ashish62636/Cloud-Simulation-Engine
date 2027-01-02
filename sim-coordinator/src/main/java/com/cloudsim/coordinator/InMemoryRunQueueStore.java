@@ -76,6 +76,13 @@ public final class InMemoryRunQueueStore implements RunQueueStore {
     }
 
     @Override
+    public synchronized List<RunRecord> listAllRuns() {
+        List<RunRecord> list = new ArrayList<>(runsById.values());
+        list.sort((a, b) -> Long.compare(b.updatedAtEpochMs(), a.updatedAtEpochMs()));
+        return list;
+    }
+
+    @Override
     public synchronized List<RunRecord> listIncompleteActiveRuns() {
         List<RunRecord> active = new ArrayList<>();
         for (RunRecord r : runsById.values()) {

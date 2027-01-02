@@ -29,6 +29,8 @@ public interface RunQueueStore extends AutoCloseable {
 
     Optional<RunRecord> findRun(String runId);
 
+    List<RunRecord> listAllRuns();
+
     List<RunRecord> listIncompleteActiveRuns();
 
     int pendingRunCount();

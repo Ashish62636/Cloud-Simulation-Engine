@@ -20,6 +20,7 @@ public final class RedisRunQueueStore implements RunQueueStore {
 
     private static final String KEY_PENDING = "sim:pending";
     private static final String KEY_ACTIVE = "sim:active";
+    private static final String KEY_ALL_RUNS = "sim:runs";
     private static final String KEY_RUN_PREFIX = "sim:run:";
 
     private final JedisPool pool;
@@ -46,6 +47,7 @@ public final class RedisRunQueueStore implements RunQueueStore {
         try (Jedis j = pool.getResource()) {
             j.hset(runKey(request.runId()), fields);
             j.rpush(KEY_PENDING, request.runId());
+            j.zadd(KEY_ALL_RUNS, (double) now, request.runId());
         }
     }
 
@@ -96,9 +98,11 @@ public final class RedisRunQueueStore implements RunQueueStore {
         fields.put("recoveryAttempts", "0");
         fields.put("error", reason == null ? "" : reason);
         fields.put("stats", "");
-        fields.put("updatedAt", Long.toString(System.currentTimeMillis()));
+        long now = System.currentTimeMillis();
+        fields.put("updatedAt", Long.toString(now));
         try (Jedis j = pool.getResource()) {
             j.hset(runKey(request.runId()), fields);
+            j.zadd(KEY_ALL_RUNS, (double) now, request.runId());
         }
     }
 
@@ -110,6 +114,7 @@ public final class RedisRunQueueStore implements RunQueueStore {
             String errorMessage,
             SimulationStats result) {
         String key = runKey(runId);
+        long now = System.currentTimeMillis();
         try (Jedis j = pool.getResource()) {
             Map<String, String> updates = new HashMap<>();
             updates.put("status", status.name());
@@ -118,8 +123,9 @@ public final class RedisRunQueueStore implements RunQueueStore {
             if (result != null) {
                 updates.put("stats", RunCodec.encodeStats(result));
             }
-            updates.put("updatedAt", Long.toString(System.currentTimeMillis()));
+            updates.put("updatedAt", Long.toString(now));
             j.hset(key, updates);
+            j.zadd(KEY_ALL_RUNS, (double) now, runId);
 
             if (status == RunStatus.RUNNING || status == RunStatus.RECOVERING) {
                 j.sadd(KEY_ACTIVE, runId);
@@ -133,6 +139,18 @@ public final class RedisRunQueueStore implements RunQueueStore {
     public Optional<RunRecord> findRun(String runId) {
         try (Jedis j = pool.getResource()) {
             return readRecord(j, runId);
+        }
+    }
+
+    @Override
+    public List<RunRecord> listAllRuns() {
+        try (Jedis j = pool.getResource()) {
+            List<String> ids = j.zrevrange(KEY_ALL_RUNS, 0, 99);
+            List<RunRecord> result = new ArrayList<>(ids.size());
+            for (String id : ids) {
+                readRecord(j, id).ifPresent(result::add);
+            }
+            return result;
         }
     }
 
