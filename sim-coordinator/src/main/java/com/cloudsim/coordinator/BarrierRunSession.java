@@ -70,9 +70,41 @@ public final class BarrierRunSession {
     private long totalWindowsExecuted;
     private long totalEventsProcessedInSession;
     private long checkpointsCommitted;
+    private long lastCheckpointWindowId = -1L;
+    private volatile ProgressSnapshot latestProgress;
+    private volatile ProgressListener progressListener;
     private long duplicateFramesIgnored;
     private long staleFramesIgnored;
     private boolean terminated;
+
+    public record ProgressSnapshot(
+            String runId,
+            long attemptId,
+            long windowId,
+            long tSimUs,
+            long eventsInWindow,
+            long totalEventsProcessed,
+            long windowsExecuted,
+            long checkpointsCommitted,
+            long lastCheckpointWindowId,
+            double lastBarrierWaitMs,
+            double liveThroughputEps,
+            long timestampMs
+    ) {
+    }
+
+    @FunctionalInterface
+    public interface ProgressListener {
+        void onProgress(ProgressSnapshot snapshot);
+    }
+
+    public void setProgressListener(ProgressListener listener) {
+        this.progressListener = listener;
+    }
+
+    public ProgressSnapshot latestProgress() {
+        return latestProgress;
+    }
 
     public BarrierRunSession(RunRequest request, List<WorkerChannel> workers) {
         this(request, workers, null, 1L, null);
@@ -214,6 +246,7 @@ public final class BarrierRunSession {
         }
 
         long lookahead = config.networkLatencyTicks();
+        long sessionStartNs = System.nanoTime();
 
         while (nextTStart != Long.MAX_VALUE) {
             long tEnd = nextTStart > Long.MAX_VALUE - lookahead
@@ -293,6 +326,7 @@ public final class BarrierRunSession {
             if (metrics != null) {
                 metrics.recordBarrierWindow(barrierWaitNs, eventsInWindow);
             }
+            emitProgress(windowId, tEnd, eventsInWindow, barrierWaitNs, sessionStartNs);
 
             if (triggerCheckpoint) {
                 long ckptStartNs = System.nanoTime();
@@ -327,7 +361,9 @@ public final class BarrierRunSession {
                 ));
                 synchronized (lock) {
                     checkpointsCommitted++;
+                    lastCheckpointWindowId = windowId;
                 }
+                emitProgress(windowId, tEnd, eventsInWindow, barrierWaitNs, sessionStartNs);
                 checkpointStore.pruneOlderThan(request.runId(), windowId);
                 if (metrics != null) {
                     metrics.recordCheckpoint(System.nanoTime() - ckptStartNs);
@@ -533,6 +569,48 @@ public final class BarrierRunSession {
             }
         }
         resultFuture.completeExceptionally(cause);
+    }
+
+    private void emitProgress(
+            long windowId,
+            long tSimUs,
+            long eventsInWindow,
+            long barrierWaitNs,
+            long sessionStartNs) {
+        long windowsDone;
+        long totalEvents;
+        long ckpts;
+        long lastCkpt;
+        synchronized (lock) {
+            windowsDone = totalWindowsExecuted;
+            totalEvents = totalEventsProcessedInSession;
+            ckpts = checkpointsCommitted;
+            lastCkpt = lastCheckpointWindowId;
+        }
+        double elapsedSec = Math.max(1e-6, (System.nanoTime() - sessionStartNs) / 1_000_000_000.0);
+        ProgressSnapshot snapshot = new ProgressSnapshot(
+                request.runId(),
+                activeAttemptId,
+                windowId,
+                tSimUs,
+                eventsInWindow,
+                totalEvents,
+                windowsDone,
+                ckpts,
+                lastCkpt,
+                barrierWaitNs / 1_000_000.0,
+                totalEvents / elapsedSec,
+                System.currentTimeMillis()
+        );
+        this.latestProgress = snapshot;
+        ProgressListener listener = this.progressListener;
+        if (listener != null) {
+            try {
+                listener.onProgress(snapshot);
+            } catch (RuntimeException ignored) {
+                // Listeners must not break deterministic barrier execution
+            }
+        }
     }
 
     private void sendChunkedWindowStart(

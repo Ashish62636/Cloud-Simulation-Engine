@@ -4,3 +4,7 @@ cloud-simulation-engine-plan.md
 skills-lock.json
 target/
 .jqwik-database
+sim-ui/node_modules/
+sim-ui/.next/
+sim-ui/test-results/
+sim-ui/playwright-report/

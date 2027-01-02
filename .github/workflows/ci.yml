@@ -225,3 +225,60 @@ jobs:
           path: |
             benchmark-report.md
             benchmark-results.csv
+
+  ui-verify:
+    needs: build-and-test
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+
+      - name: Set up JDK 21 and Maven cache
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: maven
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: sim-ui/package-lock.json
+
+      - name: Compile Java harness and copy dependencies
+        run: mvn -B -pl sim-coordinator -am -DskipTests package
+
+      - name: Install UI dependencies, typecheck, and build Next.js app
+        run: |
+          npm --prefix sim-ui ci
+          npm --prefix sim-ui run typecheck
+          npm --prefix sim-ui run build
+
+      - name: Install Playwright Chromium
+        run: npx --prefix sim-ui playwright install chromium --with-deps
+
+      - name: Start local Coordinator + Next.js and run Playwright desktop/mobile checks
+        run: |
+          CP="sim-coordinator/target/test-classes:sim-coordinator/target/classes:sim-worker/target/classes:sim-core/target/classes:sim-proto/target/classes:sim-coordinator/target/libs/*"
+          java -Xmx512m -cp "${CP}" com.cloudsim.coordinator.UiTestHarnessMain 8080 9090 4 >/tmp/coord-ui.log 2>&1 &
+          COORD_PID=$!
+
+          for i in $(seq 1 40); do
+            if curl -sf http://127.0.0.1:8080/readyz >/dev/null; then break; fi
+            sleep 0.5
+          done
+
+          COORDINATOR_URL=http://127.0.0.1:8080 npm --prefix sim-ui run start >/tmp/next-ui.log 2>&1 &
+          UI_PID=$!
+          trap "kill ${UI_PID} ${COORD_PID} || true" EXIT
+
+          for i in $(seq 1 40); do
+            if curl -sf http://127.0.0.1:3000 >/dev/null; then break; fi
+            sleep 0.5
+          done
+
+          (cd sim-ui && npx playwright test)

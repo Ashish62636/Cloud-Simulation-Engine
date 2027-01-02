@@ -3,6 +3,7 @@ package com.cloudsim.coordinator;
 import com.cloudsim.checkpoint.CheckpointStore;
 import com.cloudsim.checkpoint.CoordinatorCheckpoint;
 import com.cloudsim.checkpoint.GlobalCheckpointMarker;
+import com.cloudsim.core.SimulationSignature;
 import com.cloudsim.core.engine.SimulationStats;
 import com.cloudsim.proto.v1.AssignPartition;
 import com.cloudsim.proto.v1.Checkpoint;
@@ -19,18 +20,23 @@ import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Deque;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.Consumer;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 
@@ -58,6 +64,11 @@ public final class CoordinatorGrpcService
     private final Map<String, CompletableFuture<SimulationStats>> runFutures = new HashMap<>();
     private final Map<String, ActiveRunState> activeRuns = new HashMap<>();
     private final List<RecoveringRun> recoveringRuns = new ArrayList<>();
+    private final Set<String> cancelledRuns = new HashSet<>();
+    private final Map<String, CopyOnWriteArrayList<Consumer<RunProgressEvent>>> progressSubscribers =
+            new ConcurrentHashMap<>();
+    private final Map<String, RunProgressEvent> latestProgressByRun = new ConcurrentHashMap<>();
+    private final Map<String, Long> lastProgressEmitMs = new ConcurrentHashMap<>();
 
     private final ExecutorService runExecutor = Executors.newCachedThreadPool(r -> {
         Thread t = new Thread(r, "coordinator-run");
@@ -162,6 +173,112 @@ public final class CoordinatorGrpcService
         return queueStore.findRun(runId);
     }
 
+    public List<RunRecord> listAllRuns() {
+        return queueStore.listAllRuns();
+    }
+
+    public Optional<RunProgressEvent> latestRunProgress(String runId) {
+        return Optional.ofNullable(latestProgressByRun.get(runId));
+    }
+
+    public AutoCloseable subscribeRunProgress(String runId, Consumer<RunProgressEvent> listener) {
+        CopyOnWriteArrayList<Consumer<RunProgressEvent>> list = progressSubscribers.computeIfAbsent(
+                runId, id -> new CopyOnWriteArrayList<>());
+        list.add(listener);
+        return () -> {
+            list.remove(listener);
+            if (list.isEmpty()) {
+                progressSubscribers.remove(runId, list);
+            }
+        };
+    }
+
+    public boolean cancelRun(String runId) {
+        BarrierRunSession sessionToFail = null;
+        CompletableFuture<SimulationStats> futureToFail = null;
+        RunRecord existing;
+        synchronized (poolLock) {
+            Optional<RunRecord> recOpt = queueStore.findRun(runId);
+            if (recOpt.isEmpty()) {
+                return false;
+            }
+            existing = recOpt.get();
+            if (existing.status() == RunStatus.COMPLETED
+                    || existing.status() == RunStatus.FAILED
+                    || existing.status() == RunStatus.REJECTED) {
+                return false;
+            }
+            cancelledRuns.add(runId);
+            ActiveRunState active = activeRuns.get(runId);
+            if (active != null && active.slots != null) {
+                for (GrpcWorkerChannel w : active.slots) {
+                    if (w != null && w.activeSession != null) {
+                        sessionToFail = w.activeSession;
+                        break;
+                    }
+                }
+            }
+            if (sessionToFail == null) {
+                recoveringRuns.removeIf(rr -> rr.state.request.runId().equals(runId));
+                futureToFail = runFutures.remove(runId);
+                failedRunsTotal.incrementAndGet();
+                queueStore.updateStatus(
+                        runId, RunStatus.FAILED, existing.recoveryAttempts(), "Cancelled by user", null);
+            }
+        }
+        if (sessionToFail != null) {
+            sessionToFail.fail(new IllegalStateException("Cancelled by user"));
+            return true;
+        }
+        if (futureToFail != null) {
+            futureToFail.completeExceptionally(new IllegalStateException("Cancelled by user"));
+        }
+        publishStatusEvent(runId, RunStatus.FAILED, existing.recoveryAttempts() + 1L,
+                existing.recoveryAttempts(), "Cancelled by user", null);
+        return true;
+    }
+
+    public ClusterSnapshot clusterSnapshot() {
+        synchronized (poolLock) {
+            MetricsSnapshot snap = metricsSnapshot();
+            Map<GrpcWorkerChannel, WorkerAssignment> assigned = new HashMap<>();
+            for (Map.Entry<String, ActiveRunState> entry : activeRuns.entrySet()) {
+                ActiveRunState st = entry.getValue();
+                if (st.slots != null) {
+                    for (int p = 0; p < st.slots.length; p++) {
+                        if (st.slots[p] != null) {
+                            String role = p == 0 ? "Broker"
+                                    : st.slots.length == 2 ? "Hosts" : "Host shard";
+                            assigned.put(st.slots[p],
+                                    new WorkerAssignment("RUNNING", entry.getKey(), p, role, 100));
+                        }
+                    }
+                }
+            }
+            for (RecoveringRun rr : recoveringRuns) {
+                for (int p = 0; p < rr.slots.length; p++) {
+                    if (rr.slots[p] != null) {
+                        assigned.put(rr.slots[p],
+                                new WorkerAssignment("RECOVERING", rr.state.request.runId(), p, "Restoring", 50));
+                    }
+                }
+            }
+            List<WorkerSlotView> workers = new ArrayList<>(allConnectedWorkers.size());
+            for (GrpcWorkerChannel ch : allConnectedWorkers) {
+                WorkerAssignment a = assigned.get(ch);
+                if (a != null) {
+                    workers.add(new WorkerSlotView(
+                            ch.workerPodId(), a.state, a.runId, a.partitionId, a.role,
+                            a.deletionCost, ch.lastHeartbeatMs));
+                } else {
+                    workers.add(new WorkerSlotView(
+                            ch.workerPodId(), "IDLE", "", -1, "Standby", 0, ch.lastHeartbeatMs));
+                }
+            }
+            return new ClusterSnapshot(maxWorkerReplicas, snap, workers);
+        }
+    }
+
     public CoordinatorMetrics metrics() {
         return metrics;
     }
@@ -215,6 +332,7 @@ public final class CoordinatorGrpcService
             String msg = "Requested workerCount=" + n
                     + " exceeds cluster limit [1, " + maxWorkerReplicas + "]";
             queueStore.recordRejected(request, msg);
+            publishStatusEvent(request.runId(), RunStatus.REJECTED, 1L, 0, msg, null);
             return CompletableFuture.failedFuture(new IllegalArgumentException(msg));
         }
         CompletableFuture<SimulationStats> future = new CompletableFuture<>();
@@ -225,6 +343,7 @@ public final class CoordinatorGrpcService
             }
             runFutures.put(request.runId(), future);
             queueStore.enqueuePending(request);
+            publishStatusEvent(request.runId(), RunStatus.PENDING, 1L, 0, null, null);
             tryScheduleLocked();
         }
         return future;
@@ -374,6 +493,10 @@ public final class CoordinatorGrpcService
                 return;
             }
             RunRequest head = headOpt.get();
+            if (cancelledRuns.contains(head.runId())) {
+                queueStore.pollPending();
+                continue;
+            }
             int required = head.config().workerCount();
             if (idleWorkers.size() < required) {
                 return;
@@ -414,9 +537,12 @@ public final class CoordinatorGrpcService
         List<WorkerChannel> workerViews = List.of(state.slots);
         BarrierRunSession session = new BarrierRunSession(
                 req, workerViews, checkpointStore, state.attemptId, restored, metrics);
+        session.setProgressListener(snap -> publishWindowProgress(state, snap));
         for (GrpcWorkerChannel w : state.slots) {
             w.activeSession = session;
         }
+        publishStatusEvent(req.runId(), RunStatus.RUNNING, state.attemptId,
+                state.recoveryAttempts, null, null);
 
         LOG.info("Launching run=" + req.runId() + " attempt=" + state.attemptId
                 + " workers=" + state.requiredWorkers()
@@ -448,6 +574,8 @@ public final class CoordinatorGrpcService
                 }
                 tryScheduleLocked();
             }
+            publishStatusEvent(req.runId(), RunStatus.COMPLETED, state.attemptId,
+                    state.recoveryAttempts, null, stats);
             state.resultFuture.complete(stats);
         } catch (Throwable ex) {
             session.fail(ex);
@@ -455,7 +583,8 @@ public final class CoordinatorGrpcService
             boolean canRecover;
             synchronized (poolLock) {
                 activeRuns.remove(req.runId());
-                canRecover = !closed && state.recoveryAttempts < req.maxRecoveryAttempts();
+                canRecover = !closed && !cancelledRuns.contains(req.runId())
+                        && state.recoveryAttempts < req.maxRecoveryAttempts();
                 if (canRecover) {
                     state.recoveryAttempts++;
                     state.attemptId++;
@@ -475,6 +604,8 @@ public final class CoordinatorGrpcService
                     LOG.warning("Scheduling recovery attempt=" + state.attemptId
                             + " (recovery #" + state.recoveryAttempts + "/" + req.maxRecoveryAttempts()
                             + ") for run " + req.runId() + ": " + ex.getMessage());
+                    publishStatusEvent(req.runId(), RunStatus.RECOVERING, state.attemptId,
+                            state.recoveryAttempts, ex.getMessage(), null);
                     tryScheduleLocked();
                 } else {
                     failedRunsTotal.incrementAndGet();
@@ -489,6 +620,8 @@ public final class CoordinatorGrpcService
                             }
                         }
                     }
+                    publishStatusEvent(req.runId(), RunStatus.FAILED, state.attemptId,
+                            state.recoveryAttempts, ex.getMessage(), null);
                     tryScheduleLocked();
                 }
             }
@@ -569,6 +702,135 @@ public final class CoordinatorGrpcService
             long windowsCompletedTotal,
             double eventsPerWindowAvg
     ) {
+    }
+
+    public record WorkerSlotView(
+            String podId,
+            String state,
+            String runId,
+            int partitionId,
+            String role,
+            int deletionCost,
+            long lastHeartbeatMs
+    ) {
+    }
+
+    public record ClusterSnapshot(
+            int maxWorkerReplicas,
+            MetricsSnapshot metrics,
+            List<WorkerSlotView> workers
+    ) {
+    }
+
+    public record RunProgressEvent(
+            String runId,
+            RunStatus status,
+            long attemptId,
+            int recoveryAttempts,
+            long windowId,
+            long tSimUs,
+            long eventsInWindow,
+            long eventsProcessed,
+            long checkpointsCommitted,
+            long lastCheckpointWindowId,
+            double lastBarrierWaitMs,
+            double throughputEps,
+            String signature,
+            String error,
+            long timestampMs
+    ) {
+    }
+
+    private record WorkerAssignment(
+            String state,
+            String runId,
+            int partitionId,
+            String role,
+            int deletionCost
+    ) {
+    }
+
+    private void publishWindowProgress(
+            ActiveRunState state, BarrierRunSession.ProgressSnapshot snap) {
+        String runId = snap.runId();
+        boolean checkpointHit = snap.lastCheckpointWindowId() == snap.windowId();
+        long now = snap.timestampMs();
+        Long prevEmit = lastProgressEmitMs.get(runId);
+        RunProgressEvent event = new RunProgressEvent(
+                runId,
+                RunStatus.RUNNING,
+                snap.attemptId(),
+                state.recoveryAttempts,
+                snap.windowId(),
+                snap.tSimUs(),
+                snap.eventsInWindow(),
+                snap.totalEventsProcessed(),
+                snap.checkpointsCommitted(),
+                snap.lastCheckpointWindowId(),
+                snap.lastBarrierWaitMs(),
+                snap.liveThroughputEps(),
+                null,
+                null,
+                now
+        );
+        latestProgressByRun.put(runId, event);
+        if (!checkpointHit && prevEmit != null && (now - prevEmit) < 150L) {
+            return;
+        }
+        lastProgressEmitMs.put(runId, now);
+        notifyProgressSubscribers(runId, event);
+    }
+
+    private void publishStatusEvent(
+            String runId,
+            RunStatus status,
+            long attemptId,
+            int recoveryAttempts,
+            String error,
+            SimulationStats stats) {
+        RunProgressEvent prev = latestProgressByRun.get(runId);
+        String sigStr = null;
+        long totalEvents = prev != null ? prev.eventsProcessed() : 0L;
+        if (stats != null) {
+            SimulationSignature sig = stats.signature();
+            totalEvents = stats.totalEventsProcessed();
+            sigStr = sig.eventCount() + ":" + sig.eventHashXor() + ":" + sig.eventHashSum()
+                    + ":" + sig.stateHashXor() + ":" + sig.stateHashSum();
+        }
+        RunProgressEvent event = new RunProgressEvent(
+                runId,
+                status,
+                attemptId,
+                recoveryAttempts,
+                prev != null ? prev.windowId() : 0L,
+                prev != null ? prev.tSimUs() : 0L,
+                prev != null ? prev.eventsInWindow() : 0L,
+                totalEvents,
+                prev != null ? prev.checkpointsCommitted() : 0L,
+                prev != null ? prev.lastCheckpointWindowId() : -1L,
+                prev != null ? prev.lastBarrierWaitMs() : 0.0,
+                prev != null ? prev.throughputEps() : 0.0,
+                sigStr,
+                error,
+                System.currentTimeMillis()
+        );
+        latestProgressByRun.put(runId, event);
+        lastProgressEmitMs.put(runId, event.timestampMs());
+        notifyProgressSubscribers(runId, event);
+    }
+
+    private void notifyProgressSubscribers(String runId, RunProgressEvent event) {
+        CopyOnWriteArrayList<Consumer<RunProgressEvent>> listeners = progressSubscribers.get(runId);
+        if (listeners == null || listeners.isEmpty()) {
+            return;
+        }
+        for (Consumer<RunProgressEvent> listener : listeners) {
+            try {
+                listener.accept(event);
+            } catch (RuntimeException ignored) {
+                // Slow or closed SSE consumers should not disturb simulation loop
+            }
+        }
     }
 
     private static final class ActiveRunState {
